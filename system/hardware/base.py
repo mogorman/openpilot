@@ -199,6 +199,8 @@ class HardwareBase(ABC):
   def get_modem_temperatures(self):
     pass
 
+  def get_nvme_temperatures(self):
+    return []
 
   @abstractmethod
   def initialize_hardware(self):
