@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+from __future__ import annotations
+
 import sys
 import hashlib
 import json
@@ -7,9 +9,21 @@ import os
 import struct
 import subprocess
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Generator
 
-import requests
+try:
+  import requests
+  DOWNLOAD_EXCEPTIONS = (
+    requests.exceptions.RequestException,
+    urllib.error.URLError,
+    TimeoutError,
+    OSError,
+  )
+except ImportError:
+  requests = None  # type: ignore[assignment]
+  DOWNLOAD_EXCEPTIONS = (urllib.error.URLError, TimeoutError, OSError)
 
 SPARSE_CHUNK_FMT = struct.Struct('H2xI4x')
 
@@ -29,9 +43,18 @@ TICI_BOOTLOADERS = {
 class StreamingDecompressor:
   def __init__(self, url: str) -> None:
     self.buf = b""
+    self._urllib_resp = None
 
-    self.req = requests.get(url, stream=True, headers={'Accept-Encoding': 'identity'}, timeout=60)
-    self.it = self.req.iter_content(chunk_size=1024 * 1024)
+    if requests is not None:
+      self.req = requests.get(url, stream=True, headers={'Accept-Encoding': 'identity'}, timeout=60)
+      self.it = self.req.iter_content(chunk_size=1024 * 1024)
+    else:
+      self.req = None
+      req = urllib.request.Request(url, headers={'Accept-Encoding': 'identity', 'User-Agent': 'agnos-updater'})
+      resp = urllib.request.urlopen(req, timeout=60)
+      self._urllib_resp = resp
+      self.it = iter(lambda: resp.read(1024 * 1024), b"")
+
     self.decompressor = lzma.LZMADecompressor(format=lzma.FORMAT_AUTO)
     self.eof = False
     self.sha256 = hashlib.sha256()
@@ -39,12 +62,15 @@ class StreamingDecompressor:
   def read(self, length: int) -> bytes:
     while len(self.buf) < length and not self.eof:
       if self.decompressor.needs_input:
-        self.req.raise_for_status()
+        if self.req is not None:
+          self.req.raise_for_status()
 
         try:
           compressed = next(self.it)
         except StopIteration:
           self.eof = True
+          if self._urllib_resp is not None:
+            self._urllib_resp.close()
           break
       else:
         compressed = b''
@@ -53,6 +79,8 @@ class StreamingDecompressor:
 
       if self.decompressor.eof:
         self.eof = True
+        if self._urllib_resp is not None:
+          self._urllib_resp.close()
         break
 
     result = self.buf[:length]
@@ -219,8 +247,11 @@ def flash_partition(target_slot_number: int, partition: dict, cloudlog, standalo
 
 
 def is_tici() -> bool:
-  with open("/sys/firmware/devicetree/base/model") as f:
-    return "comma tici" in f.read()
+  try:
+    with open("/sys/firmware/devicetree/base/model") as f:
+      return "tici" in f.read().strip("\x00")
+  except OSError:
+    return False
 
 
 def load_manifest(manifest_path: str) -> list[dict]:
@@ -267,7 +298,7 @@ def flash_agnos_update(manifest_path: str, target_slot_number: int, cloudlog, st
         success = True
         break
 
-      except requests.exceptions.RequestException:
+      except DOWNLOAD_EXCEPTIONS:
         cloudlog.exception("Failed")
         cloudlog.info(f"Failed to download {partition['name']}, retrying ({retries})")
         time.sleep(10)
