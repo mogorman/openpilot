@@ -414,6 +414,8 @@ class HardwareComma(HardwareBase):
     if self.get_device_type() == "tici":
       affine_irq(3, "xhci-hcd:usb3")  # aux panda USB (or potentially anything else on USB)
       affine_irq(3, "xhci-hcd:usb1")  # internal panda USB (also modem)
+      # it can go to sleep during boot without noticing the hub, which has the panda and the modem behind it
+      sudo_write("on", "/sys/bus/usb/devices/usb1/power/control")
     try:
       pid = subprocess.check_output(["pgrep", "-f", "spi0"], encoding='utf8').strip()
       subprocess.call(["sudo", "chrt", "-f", "-p", "1", pid])
@@ -444,6 +446,10 @@ class HardwareComma(HardwareBase):
     gpio_set(GPIO.STM_RST_N, False)
     time.sleep(0.01)
     gpio_set(GPIO.STM_BOOT0, False)
+
+    # probing SPI before USB is up locks the comma three's DFU out of USB
+    if self.get_device_type() == "tici":
+      time.sleep(3)
 
 if __name__ == "__main__":
   t = HardwareComma()
