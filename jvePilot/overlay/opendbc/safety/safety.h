@@ -455,6 +455,18 @@ void safety_heartbeat_check(void) {
   heartbeat_check_copy();
 }
 
+void safety_heartbeat_mads(bool engaged) {
+  safety_a.state.heartbeat_engaged_mads = engaged;
+  safety_b.state.heartbeat_engaged_mads = engaged;
+}
+
+void safety_mads_alternative_experience(void) {
+}
+
+void safety_param_sp(uint16_t param) {
+  (void)param;
+}
+
 int set_safety_hooks(uint16_t mode, uint16_t param) {
   current_copy = &safety_b;
   (void)set_hooks_copy(mode, param);
