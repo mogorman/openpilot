@@ -166,6 +166,11 @@ function launch {
     done
   fi
 
+  # tinygrad is fetched shallowly instead of being cloned recursively by the installer
+  until "$DIR/tools/fetch_tinygrad.sh"; do
+    sleep 2
+  done
+
   # start manager
   cd openpilot/system/manager
   if [ ! -f "$DIR/prebuilt" ]; then

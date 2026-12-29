@@ -205,6 +205,10 @@ EOF
     echo -e " ↳ [${RED}✗${NC}] Getting git submodules failed!"
     return 1
   fi
+  if ! bash tools/fetch_tinygrad.sh; then
+    echo -e " ↳ [${RED}✗${NC}] Getting tinygrad failed!"
+    return 1
+  fi
   et="$(date +%s)"
   echo -e " ↳ [${GREEN}✔${NC}] Submodules installed successfully in $((et - st)) seconds."
 
@@ -406,7 +410,7 @@ function op_switch() {
   git submodule deinit --all --force
   "${git_nolfs[@]}" reset --hard "${REMOTE}/${BRANCH}"
   git clean -df
-  git -c 'remote.origin.fetch=^refs/heads/*' submodule update --init --depth 1 -- tinygrad_repo
+  bash tools/fetch_tinygrad.sh
   git submodule update --init --recursive
   git submodule foreach git reset --hard
   git submodule foreach git clean -df

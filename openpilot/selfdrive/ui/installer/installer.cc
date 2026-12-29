@@ -191,7 +191,7 @@ void cloneFinished(int exitCode) {
   assert(err == 0);
   run(("git checkout " + migrated_branch).c_str());
   run(("git reset --hard origin/" + migrated_branch).c_str());
-  run("git -c 'remote.origin.fetch=^refs/heads/*' submodule update --init --depth 1 -- tinygrad_repo");
+  run("./tools/fetch_tinygrad.sh");
   run("git submodule update --init");
   if (!util::check_output("git ls-files ':(attr:filter=lfs)'").empty()) {
     run(util::file_exists("tools/lfs.sh") ? "./tools/lfs.sh pull" : "git lfs pull");
