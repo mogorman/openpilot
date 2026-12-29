@@ -126,7 +126,7 @@ class HardwareComma(HardwareBase):
       return int(f.read())
 
   def set_ir_power(self, percent: int):
-    if self.get_device_type() == "tizi":
+    if self.get_device_type() in ("tici", "tizi"):
       return
 
     value = int((percent / 100) * 300)
@@ -264,6 +264,16 @@ class HardwareComma(HardwareBase):
   def get_modem_temperatures(self):
     return self.get_modem_state().get('temperatures', [])
 
+  def get_nvme_temperatures(self):
+    ret = []
+    try:
+      out = subprocess.check_output("sudo smartctl -aj /dev/nvme0", shell=True)
+      dat = json.loads(out)
+      ret = list(map(int, dat["nvme_smart_health_information_log"]["temperature_sensors"]))
+    except Exception:
+      pass
+    return ret
+
   def get_current_power_draw(self):
     return (self.read_param_file(f"{hwmon('ina231')}/power1_input", int) / 1e6)
 
@@ -324,7 +334,7 @@ class HardwareComma(HardwareBase):
     if self.amplifier is not None:
       self.amplifier.set_global_shutdown(amp_disabled=powersave_enabled)
       if not powersave_enabled:
-        self.amplifier.initialize_configuration()
+        self.amplifier.initialize_configuration(self.get_device_type())
 
     # *** CPU config ***
 
@@ -362,7 +372,7 @@ class HardwareComma(HardwareBase):
 
   def initialize_hardware(self):
     if self.amplifier is not None:
-      self.amplifier.initialize_configuration()
+      self.amplifier.initialize_configuration(self.get_device_type())
 
     # Allow hardwared to write engagement status to kmsg
     subprocess.run("sudo chmod a+w /dev/kmsg", shell=True)
@@ -401,6 +411,11 @@ class HardwareComma(HardwareBase):
 
     # pandad core
     affine_irq(3, "spi_geni")         # SPI
+    if self.get_device_type() == "tici":
+      affine_irq(3, "xhci-hcd:usb3")  # aux panda USB (or potentially anything else on USB)
+      affine_irq(3, "xhci-hcd:usb1")  # internal panda USB (also modem)
+      # it can go to sleep during boot without noticing the hub, which has the panda and the modem behind it
+      sudo_write("on", "/sys/bus/usb/devices/usb1/power/control")
     try:
       pid = subprocess.check_output(["pgrep", "-f", "spi0"], encoding='utf8').strip()
       subprocess.call(["sudo", "chrt", "-f", "-p", "1", pid])
@@ -431,6 +446,10 @@ class HardwareComma(HardwareBase):
     gpio_set(GPIO.STM_RST_N, False)
     time.sleep(0.01)
     gpio_set(GPIO.STM_BOOT0, False)
+
+    # probing SPI before USB is up locks the comma three's DFU out of USB
+    if self.get_device_type() == "tici":
+      time.sleep(3)
 
 if __name__ == "__main__":
   t = HardwareComma()
