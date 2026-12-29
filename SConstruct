@@ -280,6 +280,7 @@ def _jve_copy_overlay(src_rel, dst_rel):
     if current != data:
       open(dst, 'wb').write(data)
 
+_jve_copy_overlay("jvePilot/overlay/opendbc/safety/declarations.h", "opendbc_repo/opendbc/safety/declarations.h")
 _jve_copy_overlay("jvePilot/overlay/opendbc/safety/safety.h", "opendbc_repo/opendbc/safety/safety.h")
 _jve_copy_overlay("jvePilot/overlay/opendbc/safety/modes/chrysler.h", "opendbc_repo/opendbc/safety/modes/chrysler.h")
 _jve_copy_overlay("jvePilot/overlay/opendbc/safety/modes/chrysler_cusw.h", "opendbc_repo/opendbc/safety/modes/chrysler_cusw.h")
