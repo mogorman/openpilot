@@ -403,10 +403,12 @@ class Updater:
     r = [run(cmd, OVERLAY_MERGED) for cmd in cmds]
     cloudlog.info("git reset success: %s", '\n'.join(r))
 
-    # Only checkouts with LFS files need a client, so release updates don't depend on git-lfs
-    if run(["git", "ls-files", ":(attr:filter=lfs)"], OVERLAY_MERGED):
-      lfs = os.path.join(OVERLAY_MERGED, "tools/lfs.sh")
-      run([lfs, "pull"] if os.path.isfile(lfs) else ["git", "lfs", "pull"], OVERLAY_MERGED)
+    # Prefer the checkout's LFS client; the repo no longer relies on git-lfs attributes
+    lfs = os.path.join(OVERLAY_MERGED, "tools/lfs.sh")
+    if os.path.isfile(lfs):
+      run([lfs, "pull"], OVERLAY_MERGED)
+    elif run(["git", "ls-files", ":(attr:filter=lfs)"], OVERLAY_MERGED):
+      run(["git", "lfs", "pull"], OVERLAY_MERGED)
 
     # TODO: show agnos download progress
     if AGNOS:
