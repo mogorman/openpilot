@@ -17,3 +17,4 @@
   path = tinygrad_repo
   url = https://github.com/tinygrad/tinygrad.git
   branch = master
+  shallow = true
