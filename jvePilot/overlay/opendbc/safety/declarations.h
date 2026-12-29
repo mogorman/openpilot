@@ -251,6 +251,9 @@ void safety_tick(void);
 void safety_heartbeat(bool engaged);
 void safety_heartbeat_check(void);
 void safety_alternative_experience(int alt_exp);
+void safety_heartbeat_mads(bool engaged);
+void safety_mads_alternative_experience(void);
+void safety_param_sp(uint16_t param);
 
 typedef enum {
   CHRYSLER_RAM_DT,
