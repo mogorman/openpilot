@@ -130,6 +130,15 @@ function launch {
   # write tmux scrollback to a file
   tmux capture-pane -pq -S-1000 > /tmp/launch_log
 
+  # Ensure Git LFS models are materialized if cloned by an older AGNOS installer
+  if [ -x "$DIR/tools/lfs.sh" ] && [ -f "$DIR/openpilot/selfdrive/modeld/models/driving_supercombo.onnx" ] && \
+     [ "$(wc -c < "$DIR/openpilot/selfdrive/modeld/models/driving_supercombo.onnx")" -lt 1024 ]; then
+    echo "Waiting for network and pulling Git LFS assets via tools/lfs.sh..."
+    until "$DIR/tools/lfs.sh" pull; do
+      sleep 2
+    done
+  fi
+
   # start manager
   cd openpilot/system/manager
   if [ ! -f "$DIR/prebuilt" ]; then
