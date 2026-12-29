@@ -193,8 +193,10 @@ void cloneFinished(int exitCode) {
   run(("git reset --hard origin/" + migrated_branch).c_str());
   run("./tools/fetch_tinygrad.sh");
   run("git submodule update --init");
-  if (!util::check_output("git ls-files ':(attr:filter=lfs)'").empty()) {
-    run(util::file_exists("tools/lfs.sh") ? "./tools/lfs.sh pull" : "git lfs pull");
+  if (util::file_exists("tools/lfs.sh")) {
+    run("./tools/lfs.sh pull");
+  } else if (!util::check_output("git ls-files ':(attr:filter=lfs)'").empty()) {
+    run("git lfs pull");
   }
   renderProgress(100);
 
