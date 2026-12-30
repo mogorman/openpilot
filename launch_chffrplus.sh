@@ -12,6 +12,9 @@ function agnos_init {
   # set success flag for current boot slot
   sudo abctl --set_success
 
+  sudo mkdir -p /data/media/0/realdata
+  sudo chown comma:comma /data/media/0 /data/media/0/realdata
+
   # Check if AGNOS update is required
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
     AGNOS_PY="$DIR/openpilot/common/hardware/comma/agnos.py"
