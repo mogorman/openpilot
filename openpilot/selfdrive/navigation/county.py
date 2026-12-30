@@ -197,7 +197,6 @@ def _save_comma_map(tiles, name: str) -> bool:
     archive.close()
   if saved == 0:
     return False
-  _set("Saved", f"Saved {name}. {saved} of {len(tiles)}. Those roads keep their names with no signal.")
   return True
 
 
@@ -243,8 +242,9 @@ def _run() -> None:
       _set("Failed", "Could not build the map area from this GPS fix.")
       return
     _set("Saving", f"Saving {name}.")
-    if not _save_comma_map(tiles, name) and not _save_public_map(south, north, west, east, name):
-      _set("No map", "Neither map answered. Check the internet and press the button again.")
+    _save_comma_map(tiles, name)
+    if not _save_public_map(south, north, west, east, name):
+      _set("No map", "Could not save street names. Check the internet and press the button again.")
       return
   except Exception:
     _set("Failed", "The download did not finish. Check the internet and try again.")
