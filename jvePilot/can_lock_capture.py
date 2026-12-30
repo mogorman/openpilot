@@ -106,7 +106,9 @@ FOB_STEPS = [
 # Same idea for the climate panel: actuate each control twice so a
 # setpoint byte (which moves) is distinguishable from a pulse command
 # (which repeats). Toggles are shown in both states. Skip anything the
-# trim does not have.
+# trim does not have. Seat/wheel buttons cycle: press until the indicator
+# shows the stated level. AUTO runs last because it overrides the manual
+# settings; SYNC follows it with the system back in manual.
 HVAC_STEPS = [
   ("A/C POWER on #1", 6),
   ("A/C POWER off #1", 6),
@@ -127,6 +129,40 @@ HVAC_STEPS = [
   ("FRONT DEFROST off     <- must match first off", 6),
   ("REAR DEFROST on", 6),
   ("REAR DEFROST off      <- must match first off", 6),
+  # Seats and wheel heat usually need ignition RUN/ACC; engine stays off.
+  ("-- ignition RUN/ACC if the seat buttons do not light up", 8),
+  ("DRIVER SEAT HEATER -> 1", 5),
+  ("DRIVER SEAT HEATER -> 2", 5),
+  ("DRIVER SEAT HEATER -> OFF", 5),
+  ("DRIVER SEAT HEATER -> 1    <- repeat, must match", 5),
+  ("DRIVER SEAT HEATER -> 2    <- repeat, must match", 5),
+  ("DRIVER SEAT HEATER -> OFF  <- repeat, must match", 5),
+  ("PASSENGER SEAT HEATER -> 1", 5),
+  ("PASSENGER SEAT HEATER -> 2", 5),
+  ("PASSENGER SEAT HEATER -> OFF", 5),
+  ("PASSENGER SEAT HEATER -> 1    <- repeat, must match", 5),
+  ("PASSENGER SEAT HEATER -> 2    <- repeat, must match", 5),
+  ("PASSENGER SEAT HEATER -> OFF  <- repeat, must match", 5),
+  ("DRIVER SEAT COOL -> 1", 5),
+  ("DRIVER SEAT COOL -> 2", 5),
+  ("DRIVER SEAT COOL -> OFF", 5),
+  ("DRIVER SEAT COOL -> 1    <- repeat, must match", 5),
+  ("DRIVER SEAT COOL -> 2    <- repeat, must match", 5),
+  ("DRIVER SEAT COOL -> OFF  <- repeat, must match", 5),
+  ("PASSENGER SEAT COOL -> 1", 5),
+  ("PASSENGER SEAT COOL -> 2", 5),
+  ("PASSENGER SEAT COOL -> OFF", 5),
+  ("PASSENGER SEAT COOL -> 1    <- repeat, must match", 5),
+  ("PASSENGER SEAT COOL -> 2    <- repeat, must match", 5),
+  ("PASSENGER SEAT COOL -> OFF  <- repeat, must match", 5),
+  ("STEERING WHEEL HEAT -> press through every level, back to OFF", 10),
+  ("STEERING WHEEL HEAT -> same again <- must match", 10),
+  ("AUTO on                  <- leave it; let it adjust", 12),
+  ("AUTO off                 <- back to manual", 8),
+  ("AUTO on #2               <- must match first on", 12),
+  ("AUTO off again           <- manual for the SYNC test", 8),
+  ("SYNC on", 6),
+  ("SYNC off                 <- must match first off", 6),
 ]
 
 
