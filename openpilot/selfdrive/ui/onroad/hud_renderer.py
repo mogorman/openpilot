@@ -48,6 +48,8 @@ class Colors:
 UI_CONFIG = UIConfig()
 FONT_SIZES = FontSizes()
 COLORS = Colors()
+# Match the driver-monitoring button's relative size.
+STATUS_ICON_SIZE = 144
 
 
 class HudRenderer(Widget):
@@ -74,10 +76,11 @@ class HudRenderer(Widget):
 
   def _icons(self):
     if self._icon_tex is None:
+      s = STATUS_ICON_SIZE
       self._icon_tex = {
-        "eco": [gui_app.texture(f"jvepilot/img_acc_eco_{s}.png", 34, 34) for s in ("off", "1", "2")],
-        "follow_off": gui_app.texture("jvepilot/auto_follow_off.png", 34, 34),
-        "follow_on": gui_app.texture("jvepilot/auto_follow_on.png", 34, 34),
+        "eco": [gui_app.texture(f"jvepilot/img_acc_eco_{n}.png", s, s) for n in ("off", "1", "2")],
+        "follow_off": gui_app.texture("jvepilot/auto_follow_off.png", s, s),
+        "follow_on": gui_app.texture("jvepilot/auto_follow_on.png", s, s),
       }
     return self._icon_tex
 
@@ -137,28 +140,20 @@ class HudRenderer(Widget):
 
     super()._process_mouse_events()
 
-  def _draw_status_pills(self, rect: rl.Rectangle):
-    """Eco level and auto-follow indicators, stacked under the speed limit sign."""
+  def _draw_status_icons(self, rect: rl.Rectangle):
+    """Eco leaves and radar badge, stacked in the bottom-right corner."""
     self._refresh_status_pills()
     self._pill_rects = []
     icons = self._icons()
-    eco_text = f"ECO {self._eco_level}" if self._eco_level else "ECO"
-    for index, (text, active, kind) in enumerate(((eco_text, self._eco_level > 0, "eco"),
-                                                  ("FOLLOW", self._auto_follow, "follow"))):
-      size = 28
-      width = measure_text_cached(self._font_bold, text, size).x + 70
-      height = 50
-      x = rect.x + rect.width - 60 - width
-      y = rect.y + 45 + UI_CONFIG.set_speed_height + 14 + index * (height + 10)
-      pill = rl.Rectangle(x, y, width, height)
-      self._pill_rects.append((pill, kind))
-      img = icons["eco"][min(2, max(0, self._eco_level))] if kind == "eco" \
-        else (icons["follow_on"] if active else icons["follow_off"])
-      rl.draw_rectangle_rounded(pill, 0.5, 8, COLORS.BLACK_TRANSLUCENT)
-      rl.draw_rectangle_rounded_lines_ex(pill, 0.5, 8, 4, COLORS.BORDER_TRANSLUCENT if active else rl.Color(255, 255, 255, 30))
-      rl.draw_texture_v(img, rl.Vector2(x + 12, y + (height - 34) / 2), rl.WHITE)
-      color = COLORS.WHITE if active else COLORS.GREY
-      rl.draw_text_ex(self._font_bold, text, rl.Vector2(x + 56, y + 9), size, 0, color)
+    eco_img = icons["eco"][min(2, max(0, self._eco_level))]
+    follow_img = icons["follow_on"] if self._auto_follow else icons["follow_off"]
+    s = STATUS_ICON_SIZE
+    x = rect.x + rect.width - 30 - s
+    y = rect.y + rect.height - 30 - s * 2 - 16
+    for img, kind in ((eco_img, "eco"), (follow_img, "follow")):
+      self._pill_rects.append((rl.Rectangle(x, y, s, s), kind))
+      rl.draw_texture_v(img, rl.Vector2(x, y), rl.WHITE)
+      y += s + 16
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
@@ -202,7 +197,7 @@ class HudRenderer(Widget):
     self._draw_speed_limit(rect)
     self._draw_current_speed(rect)
     self._draw_road_name(rect)
-    self._draw_status_pills(rect)
+    self._draw_status_icons(rect)
 
   def _draw_road_name(self, rect: rl.Rectangle) -> None:
     name = road_name()
