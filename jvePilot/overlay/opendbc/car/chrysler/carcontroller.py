@@ -1,11 +1,13 @@
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, structs
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_meas_steer_torque_limits
 from opendbc.car.chrysler import chryslercan
 from opendbc.car.chrysler.values import CAR, RAM_CARS, CarControllerParams, ChryslerFlags
 from opendbc.car.interfaces import CarControllerBase
 from openpilot.cereal import log, messaging
 from openpilot.common.params import Params
+from jvePilot.jve_math import curve_limit_speed, eco_cap, follow_bar_target, tap_gap_multiplier
 
 GearShifter = structs.CarState.GearShifter
 
@@ -58,14 +60,23 @@ JVE_CURVE_MAX_DROP = 8.9   # m/s, 20 mph under current speed
 JVE_CURVE_TAP_GAP = 0.6    # s, one tap is 1 mph. Faster is a held button, which is 5 mph.
 # Set speed tracking from 1.0. Only runs when long is off.
 JVE_ACC_MIN_SPEED = 5.0
-JVE_ACC_MAX_DROP = 8.9
-JVE_ACC_TAP_GAP = 0.6
-JVE_ACC_FAST_DECEL_GAP = 0.3
-JVE_ACC_FAST_DECEL_ERR = 3.0 * 0.44704
-JVE_SPEED_TOL = 0.22
-JVE_MODEL_HORIZON_N = 17
-JVE_EXTEND_FUTURE_ACCEL = 10 * 0.44704
-JVE_MAX_FUTURE_DECEL = 6 * 0.44704
+JVE_ACC_MAX_DROP = 8.9     # m/s, 20 mph under current speed
+JVE_ACC_TAP_GAP = 0.6      # s, normal 1 mph tap interval (~1.67 mph/s)
+JVE_ACC_FAST_DECEL_GAP = 0.3  # s, faster 1 mph tap interval when braking > 3 mph over target (~3.3 mph/s)
+JVE_ACC_FAST_DECEL_ERR = 3.0 * CV.MPH_TO_MS
+JVE_SPEED_TOL = 0.22       # m/s, half of 1 mph (0.447 m/s) so ACC reaches exact set speed without hunting
+JVE_MODEL_HORIZON_N = 17   # first 17 points of ModelConstants.T_IDXS (0..2.5 s)
+JVE_ACC_PERSONALITY_CAP = {
+  log.LongitudinalPersonality.aggressive: 16.0 * CV.MPH_TO_MS,
+  log.LongitudinalPersonality.standard: 8.0 * CV.MPH_TO_MS,
+  log.LongitudinalPersonality.relaxed: 4.0 * CV.MPH_TO_MS,
+}
+JVE_EXTEND_FUTURE_ACCEL = 10 * CV.MPH_TO_MS
+JVE_MAX_FUTURE_DECEL = 6 * CV.MPH_TO_MS
+# Old beta's long-press threshold for the ACC +/- buttons (CRUISE_LONG_PRESS).
+JVE_BUTTON_LONG_PRESS_FRAMES = 50
+# Minimum frames between two auto-follow gap presses.
+JVE_AF_PRESS_GAP_FRAMES = 50
 
 
 class CarController(CarControllerBase):
@@ -108,9 +119,35 @@ class CarController(CarControllerBase):
     self._curve_tap_frame = -1000
     self._prev_up = False
     self._prev_down = False
+    self._params = Params()
+    self._long_sm = None
+    self._param_checks = 0
+    self._is_metric = False
+    self._personality = log.LongitudinalPersonality.standard
+    self.last_target = 0.0
+    self._target_smooth = None
+    self._acc_tap_frame = -1000
+    self._acc_burst = 0
+    self._acc_burst_down = False
     self._acc_off_sent = False
     self._lkas_params = None
     self._lkas_disabled = False
+    self._up_press_frame = -1000
+    self._down_press_frame = -1000
+    self._aolc = True
+    self._eco_level = 0
+    self._eco_speed_ahead = [7.0, 5.0]
+    self._eco_max_accel = [1.0, 1.5]
+    self._slow_curves = False
+    self._slow_ratio = 1.0
+    self._slow_dropoff = 2.0
+    self._step_flip = False
+    self._auto_follow = False
+    self._af_speeds = [15 * CV.MPH_TO_MS, 30 * CV.MPH_TO_MS, 65 * CV.MPH_TO_MS]
+    self._af_last_press = -1000
+    self._dist_prev = False
+    self._dist_press_frame = -1000
+    self._curv = 0.0
     self._lkas_button_prev = False
     self._acc_on_until = JVE_ACC_ON_FRAMES
     self._older_eps = not (CP.flags & ChryslerFlags.HIGHER_MIN_STEERING_SPEED)
@@ -171,18 +208,35 @@ class CarController(CarControllerBase):
       self._param_checks = getattr(self, "_param_checks", 0) + 1
       if self._param_checks % 20 != 1:
         return
-      self._is_metric = self._params.get_bool("IsMetric")
-      self._personality = self._params.get("LongitudinalPersonality", return_default=True)
+      p = self._params
+      self._is_metric = p.get_bool("IsMetric")
+      self._personality = p.get("LongitudinalPersonality", return_default=True)
+      self._aolc = p.get_bool("AolcEnabled")
+      self._eco_level = int(p.get("AccEcoLevel", return_default=True) or 0)
+      self._eco_speed_ahead = [float(p.get("AccEcoSpeedAhead1", return_default=True)),
+                               float(p.get("AccEcoSpeedAhead2", return_default=True))]
+      self._eco_max_accel = [float(p.get("AccEcoMaxAccel1", return_default=True)),
+                             float(p.get("AccEcoMaxAccel2", return_default=True))]
+      self._slow_curves = p.get_bool("SlowInCurves")
+      self._slow_ratio = float(p.get("SlowInCurvesRatio", return_default=True))
+      self._slow_dropoff = float(p.get("SlowInCurvesDropOff", return_default=True))
+      self._step_flip = p.get_bool("ReverseAccButtonStep")
+      self._auto_follow = p.get_bool("AutoFollow")
+      self._af_speeds = [int(p.get("AutoFollowSpeed12", return_default=True) or 15) * CV.MPH_TO_MS,
+                         int(p.get("AutoFollowSpeed23", return_default=True) or 30) * CV.MPH_TO_MS,
+                         int(p.get("AutoFollowSpeed34", return_default=True) or 65) * CV.MPH_TO_MS]
     except Exception:
       pass
 
   def _model_target_speed(self):
     try:
       if not hasattr(self, "_long_sm") or self._long_sm is None:
-        self._long_sm = messaging.SubMaster(['longitudinalPlan', 'modelV2'])
+        self._long_sm = messaging.SubMaster(['longitudinalPlan', 'modelV2', 'controlsState'])
       self._long_sm.update(0)
       if not self._long_sm.seen['modelV2']:
         return None
+      self._curv = abs(float(self._long_sm['controlsState'].desiredCurvature)) \
+        if self._long_sm.seen['controlsState'] else 0.0
       model = self._long_sm['modelV2']
       speeds = list(model.velocity.x)[:JVE_MODEL_HORIZON_N]
       accels = list(model.acceleration.x)[:JVE_MODEL_HORIZON_N]
@@ -218,9 +272,36 @@ class CarController(CarControllerBase):
       self._curve_target = None
 
   def _track_set_buttons(self, CS):
-    """Remember a finger on the set buttons so curve slow does not fight it."""
-    self._prev_up = bool(getattr(CS, "acc_set_up", False))
-    self._prev_down = bool(getattr(CS, "acc_set_down", False))
+    """Remember a finger on the set buttons so ACC speed tracking does not fight it.
+    With the step flip on, a short tap becomes a 5 mph jump like the old beta."""
+    up = bool(getattr(CS, "acc_set_up", False))
+    down = bool(getattr(CS, "acc_set_down", False))
+    if up and not self._prev_up:
+      self._up_press_frame = self.frame
+    if down and not self._prev_down:
+      self._down_press_frame = self.frame
+    if self._step_flip and (self._prev_up or self._prev_down) and not (up or down):
+      pressed_at = [f for f in (self._up_press_frame if self._prev_up else None,
+                                self._down_press_frame if self._prev_down else None) if f is not None]
+      held = self.frame - min(pressed_at)
+      # The driver's own tap already moved 1 mph; add four more.
+      self._acc_burst = 4 if held < JVE_BUTTON_LONG_PRESS_FRAMES else 0
+      self._acc_burst_down = self._prev_down
+    self._prev_up = up
+    self._prev_down = down
+    # Distance buttons: a quick tap takes the gap back by hand, a hold hands it
+    # to auto follow again, same as the old beta.
+    dist_now = bool(getattr(CS, "acc_dist_inc", False)) or bool(getattr(CS, "acc_dist_dec", False))
+    if dist_now and not self._dist_prev:
+      self._dist_press_frame = self.frame
+    if self._dist_prev and not dist_now:
+      held = self.frame - self._dist_press_frame
+      self._auto_follow = held >= JVE_BUTTON_LONG_PRESS_FRAMES
+      try:
+        self._params.put_bool("AutoFollow", self._auto_follow)
+      except Exception:
+        pass
+    self._dist_prev = dist_now
 
   def _steer_switch(self, CS):
     """Dash LKAS button toggles comma steering and ACC, and is remembered.
@@ -262,6 +343,7 @@ class CarController(CarControllerBase):
           self._acc_off_sent = False
     except Exception:
       pass
+    self.read_target_params()
     self._track_set_buttons(CS)
     self._steer_switch(CS)
 
@@ -281,7 +363,8 @@ class CarController(CarControllerBase):
       lat = False
     # Under 39: keep the white panda lying so always-on steers
     # without a set speed. Pacifica only. The Jeep faults if we force it.
-    wp_active = lat or (not self._lkas_disabled and self._under_39(CS) and self._has_white_panda() and self._calibration_done() and not relax)
+    # Gated on AOLC so turning always-on steering off really turns it off.
+    wp_active = lat or (self._aolc and not self._lkas_disabled and self._under_39(CS) and self._has_white_panda() and self._calibration_done() and not relax)
 
     # Comma long: planner owns the speed. Beta physics torque with gear conversion.
     if self._long_on and getattr(CS, "das_3", None) and getattr(CS, "long_enabled", False):
@@ -435,19 +518,40 @@ class CarController(CarControllerBase):
             elif (not user_busy and CC.enabled
                   and CS.out.cruiseState.enabled and CS.out.vEgo > JVE_ACC_MIN_SPEED):
               car_set = float(CS.out.cruiseState.speed)
+              comma_set = float(CC.hudControl.setSpeed)
               min_car_set = CS.out.vEgo - JVE_ACC_MAX_DROP
+              if 0.0 < comma_set < 65.0:
+                if not self._is_metric:
+                  comma_set = round(comma_set * CV.MS_TO_MPH) * CV.MPH_TO_MS
+                ceiling = comma_set
+              else:
+                ceiling = None
+              personality_cap = JVE_ACC_PERSONALITY_CAP.get(self._personality)
+              new_ceiling = eco_cap(CS.out.vEgo, self._eco_level, self._eco_speed_ahead,
+                                    CS.out.vEgo + personality_cap if personality_cap is not None else None)
+              if new_ceiling is not None:
+                ceiling = new_ceiling if ceiling is None else min(ceiling, new_ceiling)
               target = self._model_target_speed()
+              if self._slow_curves:
+                v_limit = curve_limit_speed(CS.out.vEgo, self._curv, self._slow_ratio, self._slow_dropoff)
+                if v_limit is not None:
+                  ceiling = v_limit if ceiling is None else min(ceiling, v_limit)
               if target is not None:
                 target = max(target, min_car_set)
+              elif ceiling is not None:
+                self.last_target = ceiling
+              if ceiling is not None:
+                target = ceiling if target is None else min(target, ceiling)
               down = None
               if target is not None:
                 if target < car_set - JVE_SPEED_TOL:
                   down = True
                 elif target > car_set + JVE_SPEED_TOL:
                   down = False
-              elapsed = (self.frame - getattr(self, "_acc_tap_frame", -1000)) * DT_CTRL
+              elapsed = (self.frame - self._acc_tap_frame) * DT_CTRL
               fast_decel = down is True and target is not None and (car_set - target) > JVE_ACC_FAST_DECEL_ERR
-              tap_gap = JVE_ACC_FAST_DECEL_GAP if fast_decel else JVE_ACC_TAP_GAP
+              max_accel = self._eco_max_accel[self._eco_level - 1] if 0 < self._eco_level <= len(self._eco_max_accel) else 0.0
+              tap_gap = JVE_ACC_FAST_DECEL_GAP if fast_decel else JVE_ACC_TAP_GAP * tap_gap_multiplier(max_accel)
               if down is not None and elapsed >= tap_gap:
                 self._acc_burst = 5
                 self._acc_burst_down = down
@@ -457,6 +561,21 @@ class CarController(CarControllerBase):
                   self.packer, CS.button_counter + 1, das_bus, decel=down, accel=not down))
           except Exception:
             pass
+
+    # Auto follow: nudge the dash gap bars toward the speed-based target, like
+    # the old beta. A tap or hold on the distance buttons takes over by hand.
+    if self._auto_follow and CC.enabled and CS.out.cruiseState.enabled \
+        and not CS.out.brakePressed \
+        and not (getattr(CS, "acc_dist_inc", False) or getattr(CS, "acc_dist_dec", False)):
+      bars = getattr(CS, "acc_bars", None)
+      if bars is not None:
+        target = follow_bar_target(CS.out.vEgo, *self._af_speeds)
+        if bars != target and (self.frame - self._af_last_press) >= JVE_AF_PRESS_GAP_FRAMES:
+          self._af_last_press = self.frame
+          af_bus = 2 if self.CP.carFingerprint in RAM_CARS else 0
+          can_sends.append(chryslercan.create_cruise_buttons(
+            self.packer, CS.button_counter + 1, af_bus,
+            dist_inc=target > bars, dist_dec=target < bars))
 
     # HUD alerts. Green only while the bit is really commanding.
     if self.frame % 25 == 0:
@@ -542,11 +661,11 @@ class CarController(CarControllerBase):
     return new_actuators, can_sends
 
   def _relax_wheel(self, CS):
-    """Wheel stays light in park, reverse, neutral, belt off, and a slow parking turn."""
+    """Wheel stays light in park, reverse, neutral, and a slow parking turn."""
     gear = CS.out.gearShifter
     if gear in (GearShifter.park, GearShifter.reverse, GearShifter.neutral):
       return True
-    if bool(CS.out.seatbeltUnlatched) or bool(CS.out.standstill):
+    if bool(CS.out.standstill):
       return True
     angle = abs(CS.out.steeringAngleDeg)
     if angle > JVE_HARD_ANGLE:

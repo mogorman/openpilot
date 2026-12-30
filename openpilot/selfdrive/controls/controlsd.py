@@ -74,6 +74,7 @@ class Controls:
     elif self.CP.lateralTuning.which() == 'torque':
       self.LaC = LatControlTorque(self.CP, self.CI, DT_CTRL)
     self._lkas_disabled = False
+    self._aolc_enabled = True
     self._lkas_checks = 0
 
   def update(self):
@@ -114,19 +115,19 @@ class Controls:
     # LKAS without Set. ACC on and in Drive is enough, same as the old beta.
     # Brake cancels ACC. On Chrysler that was dropping lateral, the cluster
     # went white, and the dash showed Lane Departure Detected. Hold lateral
-    # through the pedal for Jeep, Pacifica, Durango, and Ram.
+    # through the pedal for Jeep, Pacifica, Durango, and Ram. Belt is not
+    # checked, matching the old beta. Gated on the AOLC toggle.
     hold_lat = self.CP.brand == "chrysler" and bool(CS.brakePressed)
     # Chrysler reports Drive as low. Accept both so always-on matches the Jeep.
     in_drive = CS.gearShifter in _DRIVE_GEARS
-    acc_on = ((bool(CS.cruiseState.available) or hold_lat)
-              and in_drive
-              and not CS.seatbeltUnlatched)
+    acc_on = self._aolc_enabled and ((bool(CS.cruiseState.available) or hold_lat)
+                                     and in_drive)
     # Pacifica under 39: always-on steers in Drive even if no speed is set.
     # The white panda lies about speed so the EPS accepts the torque.
     pacifica_always = (
-      self.CP.carFingerprint in _PACIFICA_ALWAYS
+      self._aolc_enabled
+      and self.CP.carFingerprint in _PACIFICA_ALWAYS
       and in_drive
-      and not CS.seatbeltUnlatched
       and CS.vEgo < _PACIFICA_LIE_SPEED
       and not standstill
     )
@@ -135,8 +136,10 @@ class Controls:
     if self._lkas_checks % 20 == 1:
       try:
         self._lkas_disabled = bool(self.params.get_bool("LkasDisabled"))
+        self._aolc_enabled = bool(self.params.get_bool("AolcEnabled"))
       except Exception:
         self._lkas_disabled = False
+        self._aolc_enabled = True
     CC.latActive = (self.sm['selfdriveState'].active or acc_on or pacifica_always) and not steer_blocked and \
                    not self._lkas_disabled and \
                    (not standstill or self.CP.steerAtStandstill)

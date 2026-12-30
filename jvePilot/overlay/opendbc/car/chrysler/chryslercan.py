@@ -100,13 +100,16 @@ def create_lkas_heartbit(packer, lkas_disabled, heartbit):
   return packer.make_can_msg("LKAS_HEARTBIT", 0, values)
 
 
-def create_cruise_buttons(packer, frame, bus, cancel=False, resume=False, acc_on=False, accel=False, decel=False):
+def create_cruise_buttons(packer, frame, bus, cancel=False, resume=False, acc_on=False, accel=False, decel=False,
+                          dist_inc=False, dist_dec=False):
   values = {
     "ACC_Cancel": cancel,
     "ACC_Resume": resume,
     "ACC_OnOff": acc_on,
     "ACC_Accel": accel,
     "ACC_Decel": decel,
+    "ACC_Distance_Inc": dist_inc,
+    "ACC_Distance_Dec": dist_dec,
     "COUNTER": frame % 0x10,
   }
   return packer.make_can_msg("CRUISE_BUTTONS", bus, values)

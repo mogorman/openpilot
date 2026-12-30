@@ -36,8 +36,8 @@ DESCRIPTIONS = {
 }
 
 
-class _StreetSizeButtons(ItemAction):
-  """Minus and plus for the street name text. Neither button stays selected."""
+class _StepButtons(ItemAction):
+  """Minus and plus for a numeric param. The row title shows the value."""
 
   def __init__(self, on_minus, on_plus):
     super().__init__(width=280, enabled=True)
@@ -168,13 +168,103 @@ class DeveloperLayout(Widget):
     self._street_size_item = ListItem(
       title=lambda: tr("Street name size") + f"   {self._street_size()}",
       description=lambda: tr("Minus makes the street name and Coming up text smaller. Plus makes them larger."),
-      action_item=_StreetSizeButtons(self._street_size_down, self._street_size_up),
+      action_item=_StepButtons(self._street_size_down, self._street_size_up),
     )
     self._acc_on_start_toggle = toggle_item(
       lambda: tr("ACC on at start"),
       description=lambda: tr("Presses the ACC button at start until ACC is ready. Off leaves the truck alone."),
       initial_state=self._params.get_bool("AccOnStart"),
       callback=self._on_acc_on_start,
+    )
+    self._aolc_toggle = toggle_item(
+      lambda: tr("Always-on steering"),
+      description=lambda: tr("When ACC is ready, jvePilot steers even if no speed is set. Off requires an engaged ACC to steer."),
+      initial_state=self._params.get_bool("AolcEnabled"),
+      callback=self._on_aolc,
+    )
+    self._eco_level_item = button_item(
+      lambda: f"ACC eco level: {['off', 'eco 1', 'eco 2'][self._eco_level()]}",
+      lambda: tr("change"),
+      description=lambda: tr("Limits how far the set speed may climb above your current speed, and how fast it climbs. Eco 1 is gentlest."),
+      callback=self._on_eco_cycle,
+    )
+    self._eco_gap1_item = ListItem(
+      title=lambda: f"Eco 1 gap above speed: {self._jve_num('AccEcoSpeedAhead1', 7):g} mph",
+      description=lambda: tr("The most the set speed may sit above your current speed in eco 1."),
+      action_item=_StepButtons(lambda: self._jve_step("AccEcoSpeedAhead1", -1, 1, 100, 7),
+                               lambda: self._jve_step("AccEcoSpeedAhead1", 1, 1, 100, 7)),
+    )
+    self._eco_gap2_item = ListItem(
+      title=lambda: f"Eco 2 gap above speed: {self._jve_num('AccEcoSpeedAhead2', 5):g} mph",
+      description=lambda: tr("The most the set speed may sit above your current speed in eco 2."),
+      action_item=_StepButtons(lambda: self._jve_step("AccEcoSpeedAhead2", -1, 1, 100, 5),
+                               lambda: self._jve_step("AccEcoSpeedAhead2", 1, 1, 100, 5)),
+    )
+    self._eco_accel1_item = ListItem(
+      title=lambda: f"Eco 1 max accel: {self._jve_num('AccEcoMaxAccel1', 1.0):g} m/s²",
+      description=lambda: tr("How quickly the set speed is allowed to climb in eco 1. Lower is gentler."),
+      action_item=_StepButtons(lambda: self._jve_step("AccEcoMaxAccel1", -0.1, 0, 2, 1.0),
+                               lambda: self._jve_step("AccEcoMaxAccel1", 0.1, 0, 2, 1.0)),
+    )
+    self._eco_accel2_item = ListItem(
+      title=lambda: f"Eco 2 max accel: {self._jve_num('AccEcoMaxAccel2', 1.5):g} m/s²",
+      description=lambda: tr("How quickly the set speed is allowed to climb in eco 2. Lower is gentler."),
+      action_item=_StepButtons(lambda: self._jve_step("AccEcoMaxAccel2", -0.1, 0, 2, 1.5),
+                               lambda: self._jve_step("AccEcoMaxAccel2", 0.1, 0, 2, 1.5)),
+    )
+    self._slow_curves_toggle = toggle_item(
+      lambda: tr("Slow in curves"),
+      description=lambda: tr("Slows for the curvature of the road ahead so you do not have to. Off leaves the speed alone."),
+      initial_state=self._params.get_bool("SlowInCurves"),
+      callback=self._on_slow_curves,
+    )
+    self._slow_ratio_item = ListItem(
+      title=lambda: f"Curve speed ratio: {self._jve_num('SlowInCurvesRatio', 1.0):g}",
+      description=lambda: tr("Scales the curve-limited speed. 1.2 goes 20% faster through curves, 0.8 20% slower."),
+      action_item=_StepButtons(lambda: self._jve_step("SlowInCurvesRatio", -0.1, 0.1, 2, 1.0),
+                               lambda: self._jve_step("SlowInCurvesRatio", 0.1, 0.1, 2, 1.0)),
+    )
+    self._slow_dropoff_item = ListItem(
+      title=lambda: f"Curve speed drop-off: {self._jve_num('SlowInCurvesDropOff', 2.0):g}",
+      description=lambda: tr("How quickly the allowed speed drops as the curve tightens. Lower holds more speed in turns."),
+      action_item=_StepButtons(lambda: self._jve_step("SlowInCurvesDropOff", -0.1, 1, 3, 2.0),
+                               lambda: self._jve_step("SlowInCurvesDropOff", 0.1, 1, 3, 2.0)),
+    )
+    self._steer_loss_chime_toggle = toggle_item(
+      lambda: tr("Steer-loss chime"),
+      description=lambda: tr("Plays an alert when the speed is too low to steer. Off stays quiet."),
+      initial_state=self._params.get_bool("SteerLossAudioAlert"),
+      callback=self._on_steer_loss_chime,
+    )
+    self._reverse_acc_step_toggle = toggle_item(
+      lambda: tr("Reverse ACC +/- steps"),
+      description=lambda: tr("A quick tap of the ACC +/- buttons changes the speed by 5 mph. Hold a little longer to change by 1. Off keeps stock."),
+      initial_state=self._params.get_bool("ReverseAccButtonStep"),
+      callback=self._on_reverse_acc_step,
+    )
+    self._auto_follow_toggle = toggle_item(
+      lambda: tr("Auto follow distance"),
+      description=lambda: tr("Picks the gap bars for your speed. Tap the distance buttons to take the gap back by hand; hold to hand it over again."),
+      initial_state=self._params.get_bool("AutoFollow"),
+      callback=self._on_auto_follow,
+    )
+    self._af_speed12_item = ListItem(
+      title=lambda: f"Auto follow closest gap up to {self._jve_num('AutoFollowSpeed12', 15):g} mph",
+      description=lambda: tr("Below this speed the tightest gap is used. Above it, the next gap up."),
+      action_item=_StepButtons(lambda: self._jve_step("AutoFollowSpeed12", -5, 0, 300, 15),
+                               lambda: self._jve_step("AutoFollowSpeed12", 5, 0, 300, 15)),
+    )
+    self._af_speed23_item = ListItem(
+      title=lambda: f"Auto follow middle gap up to {self._jve_num('AutoFollowSpeed23', 30):g} mph",
+      description=lambda: tr("Between the two speeds the second gap is used. Above the second, the third."),
+      action_item=_StepButtons(lambda: self._jve_step("AutoFollowSpeed23", -5, 0, 300, 30),
+                               lambda: self._jve_step("AutoFollowSpeed23", 5, 0, 300, 30)),
+    )
+    self._af_speed34_item = ListItem(
+      title=lambda: f"Auto follow widest gap above {self._jve_num('AutoFollowSpeed34', 65):g} mph",
+      description=lambda: tr("At highway speeds the widest gap is used."),
+      action_item=_StepButtons(lambda: self._jve_step("AutoFollowSpeed34", -5, 0, 300, 65),
+                               lambda: self._jve_step("AutoFollowSpeed34", 5, 0, 300, 65)),
     )
     self._county_button = button_item(
       lambda: tr("Download this county street name data"),
@@ -196,6 +286,21 @@ class DeveloperLayout(Widget):
       self._path_chime_toggle,
       self._reverse_camera_toggle,
       self._acc_on_start_toggle,
+      self._aolc_toggle,
+      self._eco_level_item,
+      self._eco_gap1_item,
+      self._eco_gap2_item,
+      self._eco_accel1_item,
+      self._eco_accel2_item,
+      self._slow_curves_toggle,
+      self._slow_ratio_item,
+      self._slow_dropoff_item,
+      self._steer_loss_chime_toggle,
+      self._reverse_acc_step_toggle,
+      self._auto_follow_toggle,
+      self._af_speed12_item,
+      self._af_speed23_item,
+      self._af_speed34_item,
       self._speed_limit_toggle,
       self._street_names_toggle,
       self._street_size_item,
@@ -251,6 +356,11 @@ class DeveloperLayout(Widget):
       ("PathChime", self._path_chime_toggle),
       ("ReverseCamera", self._reverse_camera_toggle),
       ("AccOnStart", self._acc_on_start_toggle),
+      ("AolcEnabled", self._aolc_toggle),
+      ("SlowInCurves", self._slow_curves_toggle),
+      ("SteerLossAudioAlert", self._steer_loss_chime_toggle),
+      ("ReverseAccButtonStep", self._reverse_acc_step_toggle),
+      ("AutoFollow", self._auto_follow_toggle),
       ("SpeedLimit", self._speed_limit_toggle),
       ("StreetNames", self._street_names_toggle),
     ):
@@ -291,6 +401,40 @@ class DeveloperLayout(Widget):
 
   def _on_acc_on_start(self, state: bool):
     self._params.put_bool("AccOnStart", state, block=True)
+
+  def _jve_num(self, key, default) -> float:
+    try:
+      return float(self._params.get(key, return_default=True))
+    except (TypeError, ValueError):
+      return default
+
+  def _jve_step(self, key, delta, lo, hi, default):
+    val = min(hi, max(lo, round(self._jve_num(key, default) + delta, 4)))
+    self._params.put(key, val, block=True)
+
+  def _eco_level(self) -> int:
+    try:
+      return int(self._params.get("AccEcoLevel", return_default=True) or 0)
+    except (TypeError, ValueError):
+      return 0
+
+  def _on_eco_cycle(self):
+    self._params.put("AccEcoLevel", (self._eco_level() + 1) % 3, block=True)
+
+  def _on_aolc(self, state: bool):
+    self._params.put_bool("AolcEnabled", state, block=True)
+
+  def _on_slow_curves(self, state: bool):
+    self._params.put_bool("SlowInCurves", state, block=True)
+
+  def _on_steer_loss_chime(self, state: bool):
+    self._params.put_bool("SteerLossAudioAlert", state, block=True)
+
+  def _on_reverse_acc_step(self, state: bool):
+    self._params.put_bool("ReverseAccButtonStep", state, block=True)
+
+  def _on_auto_follow(self, state: bool):
+    self._params.put_bool("AutoFollow", state, block=True)
 
   def _on_county(self):
     start_county_download()

@@ -34,6 +34,11 @@ class CarState(CarStateBase):
     self.distance_button = 0
     self.acc_set_up = False
     self.acc_set_down = False
+    self.acc_resume = False
+    self.acc_cancel = False
+    self.acc_dist_inc = False
+    self.acc_dist_dec = False
+    self.acc_bars = None
     self.lkas_button = False
     self.lkas_heartbit = None
     self.brake_hold = False
@@ -304,9 +309,22 @@ class CarState(CarStateBase):
     try:
       self.acc_set_up = cp.vl["CRUISE_BUTTONS"]["ACC_Accel"] == 1
       self.acc_set_down = cp.vl["CRUISE_BUTTONS"]["ACC_Decel"] == 1
+      self.acc_resume = cp.vl["CRUISE_BUTTONS"]["ACC_Resume"] == 1
     except Exception:
       self.acc_set_up = False
       self.acc_set_down = False
+      self.acc_resume = False
+    # jve auto follow distance buttons and the gap bars the dash currently shows
+    try:
+      self.acc_dist_inc = cp.vl["CRUISE_BUTTONS"]["ACC_Distance_Inc"] == 1
+      self.acc_dist_dec = cp.vl["CRUISE_BUTTONS"]["ACC_Distance_Dec"] == 1
+    except Exception:
+      self.acc_dist_inc = False
+      self.acc_dist_dec = False
+    try:
+      self.acc_bars = min(3, max(0, int(cp.vl["DAS_4"]["ACC_DISTANCE_CONFIG_2"])))
+    except Exception:
+      self.acc_bars = None
     # Dash LKAS button. The heartbeat is the camera's copy on bus 2.
     self.lkas_button = False
     self.lkas_heartbit = None

@@ -20,6 +20,10 @@ VisualAlert = car.CarControl.HUDControl.VisualAlert
 AudibleAlert = log.SelfdriveState.AudibleAlert
 EventName = log.OnroadEvent.EventName
 
+# jvePilot: the steer-loss chime can be muted from settings. None until first
+# use, False once it failed to construct.
+_steer_loss_params = None
+
 
 # Alert priorities
 class Priority(IntEnum):
@@ -255,11 +259,24 @@ def below_engage_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.
 
 
 def below_steer_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  global _steer_loss_params
+  if _steer_loss_params is None:
+    try:
+      from openpilot.common.params import Params
+      _steer_loss_params = Params()
+    except Exception:
+      _steer_loss_params = False
+  chime = True
+  if _steer_loss_params:
+    try:
+      chime = _steer_loss_params.get_bool("SteerLossAudioAlert")
+    except Exception:
+      chime = True
   return Alert(
     f"Steer Assist Unavailable Below {get_display_speed(CP.minSteerSpeed, metric)}",
     "",
     AlertStatus.userPrompt, AlertSize.small,
-    Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 0.4)
+    Priority.LOW, VisualAlert.none, AudibleAlert.prompt if chime else AudibleAlert.none, 0.4)
 
 
 def calibration_incomplete_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:

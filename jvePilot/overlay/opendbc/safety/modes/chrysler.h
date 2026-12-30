@@ -186,14 +186,17 @@ static bool chrysler_tx_hook(const CANPacket_t *msg) {
   // Cancel, resume, and ACC_OnOff (byte0 0x80). Accel/decel stay blocked.
   // jvePilot needs ACC_OnOff so ACC can turn itself on at start. Stock only
   // allowed cancel (0x01) and resume (0x10), so the On button never left the panda.
+  // The gap buttons (byte0 0x02 down, byte1 0x01 up) ride along for auto follow.
   if (msg->addr == chrysler_get_addrs()->CRUISE_BUTTONS) {
     const bool is_cancel = msg->data[0] == 1U;
     const bool is_resume = msg->data[0] == 0x10U;
     const bool is_acc_on = msg->data[0] == 0x80U;
     const bool is_accel = msg->data[0] == 0x04U;
     const bool is_decel = msg->data[0] == 0x08U;
+    const bool is_dist_dec = (msg->data[0] & 0x02U) != 0U;
+    const bool is_dist_inc = (msg->data[1] & 0x01U) != 0U;
     const bool is_release = msg->data[0] == 0U;
-    const bool allowed = is_cancel || is_acc_on || ((is_resume || is_accel || is_decel || is_release) && safety.controls_allowed);
+    const bool allowed = is_cancel || is_acc_on || ((is_resume || is_accel || is_decel || is_dist_inc || is_dist_dec || is_release) && safety.controls_allowed);
     if (!allowed) {
       tx = false;
     }

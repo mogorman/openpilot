@@ -103,3 +103,12 @@ Once it's saved, it works with no signal. If the download gets cut off, it picks
 - **Street names.** Shows the street you're on near the bottom of the screen. Under it, **Coming up** shows the next street ahead. It stays put in stop and go traffic. If it doesn't know the street, it just stays blank. Off by default.
 - **Street name size.** Use - and + to make the text smaller or bigger.
 - **Speed limit.** Puts a speed limit sign in the top right. It only shows up if the map has a limit for that road, and it doesn't change your speed. On by default.
+
+## Extra settings
+
+- **Always-on steering** keeps steering while ACC is on with no speed set. Off requires cruise to be engaged.
+- **ACC eco level** cycles off, eco 1, and eco 2. Eco caps how far the set speed may climb above your current speed and how fast it climbs.
+- **Slow in curves** eases off the speed for the curvature ahead so you do not have to.
+- **Reverse ACC +/- steps** makes a quick tap of the cruise buttons change the speed by 5 mph and a hold change it by 1.
+- **Auto follow distance** picks the gap bars for your speed. The three speeds under it set where each gap change happens.
+- **Steer-loss chime** beeps when the speed drops below what the steering needs. Off stays quiet.
