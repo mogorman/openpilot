@@ -166,13 +166,33 @@ HVAC_STEPS = [
 ]
 
 
+# Tests the Uconnect remote path: if the paid app's climate command reaches
+# a bus we tap, it shows up as an isolated burst around each REMOTE mark.
+# A physical button press is included as a positive control for the local
+# path. Send each remote command from the phone, then press Enter.
+REMOTE_STEPS = [
+  ("IDLE baseline", 20),
+  ("PHYSICAL: press FAN UP once now, then Enter", 12),
+  ("PHYSICAL: press FAN DOWN once now, then Enter", 12),
+  ("IDLE", 15),
+  ("REMOTE: send A/C or climate ON from the app now, then Enter", 50),
+  ("IDLE", 15),
+  ("REMOTE: send the SAME climate command again, then Enter", 50),
+  ("IDLE", 15),
+  ("REMOTE: remote START with climate if your app has it, then Enter", 90),
+  ("IDLE", 15),
+  ("REMOTE: remote STOP now, then Enter", 60),
+  ("END", 10),
+]
+
+
 def main():
   ap = argparse.ArgumentParser(description="Capture CAN for fob/HVAC feature discovery (receive-only).")
-  ap.add_argument("--preset", choices=("fob", "hvac"), default="fob", help="which feature set to walk through")
+  ap.add_argument("--preset", choices=("fob", "hvac", "remote"), default="fob", help="which feature set to walk through")
   ap.add_argument("--out", default=None, help="output log path (default: /tmp/can_<preset>_<timestamp>.log)")
   args = ap.parse_args()
 
-  steps = HVAC_STEPS if args.preset == "hvac" else FOB_STEPS
+  steps = {"fob": FOB_STEPS, "hvac": HVAC_STEPS, "remote": REMOTE_STEPS}[args.preset]
   out = args.out or f"/tmp/can_{args.preset}_{time.strftime('%Y%m%d_%H%M%S')}.log"
   sock = messaging.sub_sock("can", conflate=False, timeout=100)
   stop = threading.Event()
