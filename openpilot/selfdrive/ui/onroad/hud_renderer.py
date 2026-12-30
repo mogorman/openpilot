@@ -70,6 +70,16 @@ class HudRenderer(Widget):
     self._auto_follow = False
     self._pill_rects: list[tuple[rl.Rectangle, str]] = []
     self._owning_pill: str | None = None
+    self._icon_tex = None
+
+  def _icons(self):
+    if self._icon_tex is None:
+      self._icon_tex = {
+        "eco": [gui_app.texture(f"jvepilot/img_acc_eco_{s}.png", 34, 34) for s in ("off", "1", "2")],
+        "follow_off": gui_app.texture("jvepilot/auto_follow_off.png", 34, 34),
+        "follow_on": gui_app.texture("jvepilot/auto_follow_on.png", 34, 34),
+      }
+    return self._icon_tex
 
   def _refresh_status_pills(self):
     self._pill_checks += 1
@@ -131,23 +141,24 @@ class HudRenderer(Widget):
     """Eco level and auto-follow indicators, stacked under the speed limit sign."""
     self._refresh_status_pills()
     self._pill_rects = []
+    icons = self._icons()
     eco_text = f"ECO {self._eco_level}" if self._eco_level else "ECO"
     for index, (text, active, kind) in enumerate(((eco_text, self._eco_level > 0, "eco"),
                                                   ("FOLLOW", self._auto_follow, "follow"))):
       size = 28
-      pad = 24
-      width = measure_text_cached(self._font_bold, text, size).x + pad * 2 + 14
+      width = measure_text_cached(self._font_bold, text, size).x + 70
       height = 50
       x = rect.x + rect.width - 60 - width
       y = rect.y + 45 + UI_CONFIG.set_speed_height + 14 + index * (height + 10)
       pill = rl.Rectangle(x, y, width, height)
       self._pill_rects.append((pill, kind))
+      img = icons["eco"][min(2, max(0, self._eco_level))] if kind == "eco" \
+        else (icons["follow_on"] if active else icons["follow_off"])
       rl.draw_rectangle_rounded(pill, 0.5, 8, COLORS.BLACK_TRANSLUCENT)
       rl.draw_rectangle_rounded_lines_ex(pill, 0.5, 8, 4, COLORS.BORDER_TRANSLUCENT if active else rl.Color(255, 255, 255, 30))
-      dot = rl.Color(128, 216, 166, 255) if active else COLORS.DARK_GREY
-      rl.draw_circle(int(x + pad + 5), int(y + height / 2), 7, dot)
+      rl.draw_texture_v(img, rl.Vector2(x + 12, y + (height - 34) / 2), rl.WHITE)
       color = COLORS.WHITE if active else COLORS.GREY
-      rl.draw_text_ex(self._font_bold, text, rl.Vector2(x + pad + 26, y + 9), size, 0, color)
+      rl.draw_text_ex(self._font_bold, text, rl.Vector2(x + 56, y + 9), size, 0, color)
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
