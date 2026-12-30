@@ -88,12 +88,24 @@ static uint8_t chrysler_get_counter(const CANPacket_t *msg) {
 // then throws away the LKAS torque frame. The HUD is a different message, so
 // the dash stays green while the wheel goes light.
 static bool jve_brake_latched;
+static bool jve_acc_on_latched;
+static bool jve_acc_on_button_prev;
 
 static void chrysler_rx_hook(const CANPacket_t *msg) {
   // Measured EPS torque
   if (msg_matches(msg, chrysler_get_addrs()->EPS_2, 0U)) {
     int torque_meas_new = from_offset(GET_BYTES_BE(msg, 4, 2) & 0x7FFU, 1024);
     update_sample(&safety.torque_meas, torque_meas_new);
+  }
+
+  // Detect the driver's ACC On/Off button instead of only trusting
+  // ACC_AVAILABLE, which can stay low until ACC has been set once.
+  if (msg->addr == chrysler_get_addrs()->CRUISE_BUTTONS) {
+    const bool acc_on_pressed = GET_BIT(msg, 7U);
+    if (acc_on_pressed && !jve_acc_on_button_prev) {
+      jve_acc_on_latched = !jve_acc_on_latched;
+    }
+    jve_acc_on_button_prev = acc_on_pressed;
   }
 
   // enter controls on rising edge of ACC, exit controls on ACC off
@@ -104,10 +116,13 @@ static void chrysler_rx_hook(const CANPacket_t *msg) {
     // Long on: keep controls when ACC is off or we are stopped.
     const bool long_enabled = (safety_setup.alternative_experience & 32U) != 0U;
     const bool force_long = long_enabled && (!safety.vehicle_moving || !cruise_available);
+    if (cruise_engaged) {
+      jve_acc_on_latched = true;
+    }
     // jvePilot: LKAS on whenever ACC is on, without pressing Set.
     // Always-on steering only applies while ACC is on, not from motion or the brake alone.
     // Long mode keeps controls when ACC is off or stopped.
-    if (cruise_engaged || cruise_available || force_long) {
+    if (cruise_engaged || cruise_available || jve_acc_on_latched || force_long) {
       enter_controls();
       safety.cruise_engaged_prev = true;
     } else {
