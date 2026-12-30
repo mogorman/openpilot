@@ -77,9 +77,18 @@ JVE_MAX_FUTURE_DECEL = 6 * CV.MPH_TO_MS
 JVE_BUTTON_LONG_PRESS_FRAMES = 50
 # Minimum frames between two auto-follow gap presses.
 JVE_AF_PRESS_GAP_FRAMES = 50
-# Keyless hub fob frame: byte for byte what the fob broadcasts when locked or
-# unlocked, replayed a few times so one dropped frame does not lose the press.
-JVE_LOCK_BYTES = {"lock": b"\x21\x00\x00\x88\x00\x00", "unlock": b"\x23\x00\x00\x88\x00\x00"}
+# Keyless hub fob frames, byte for byte as captured from the real fob.
+# The door and gate pulses carry no open-vs-close direction: the same
+# payload goes out either way, so one entry per physical button.
+JVE_LOCK_BYTES = {
+  "lock": b"\x21\x00\x00\x88\x00\x00",
+  "unlock": b"\x23\x00\x00\x88\x00\x00",
+  "rear_gate": b"\x25\x00\x00\x88\x00\x00",
+  "driver_door": b"\x26\x00\x00\x88\x00\x00",
+  "passenger_door": b"\x27\x00\x00\x88\x00\x00",
+  "remote_start": b"\x69\x00\x00\x80\x00\x00",
+  "remote_stop": b"\x6a\x00\x00\x80\x00\x00",
+}
 JVE_LOCK_BURST = 8
 JVE_LOCK_MAX_SPEED = 0.5   # m/s, doors only move near standstill
 
