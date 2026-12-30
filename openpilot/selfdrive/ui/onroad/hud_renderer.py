@@ -68,6 +68,8 @@ class HudRenderer(Widget):
     self._pill_checks = 0
     self._eco_level = 0
     self._auto_follow = False
+    self._pill_rects: list[tuple[rl.Rectangle, str]] = []
+    self._owning_pill: str | None = None
 
   def _refresh_status_pills(self):
     self._pill_checks += 1
@@ -81,22 +83,71 @@ class HudRenderer(Widget):
       except Exception:
         pass
 
+  def _apply_pill_action(self, kind: str):
+    try:
+      if kind == "eco":
+        level = int(self._pill_params.get("AccEcoLevel", return_default=True) or 0)
+        self._pill_params.put("AccEcoLevel", (level + 1) % 3, block=True)
+      else:
+        self._pill_params.put_bool("AutoFollow", not self._pill_params.get_bool("AutoFollow"), block=True)
+      self._pill_checks = 0  # re-read params on the next tick
+    except Exception:
+      pass
+
+  def _pill_at(self, pos: rl.MousePos) -> str | None:
+    for rect, kind in self._pill_rects:
+      if rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), rect):
+        return kind
+    return None
+
+  def _process_mouse_events(self):
+    # Tap a pill to cycle eco / toggle auto follow, like the old button row.
+    # Swallow the gesture's press and release flags while owned so the
+    # whole-screen "tap opens the sidebar" handler above never sees it.
+    events = gui_app.mouse_events
+    slot0 = [e for e in events if e.slot == 0]
+    press = next((e for e in slot0 if e.left_pressed), None)
+    release = next((e for e in slot0 if e.left_released), None)
+
+    target = self._owning_pill
+    if target is None and press is not None:
+      target = self._pill_at(press.pos)
+      if target is not None:
+        self._owning_pill = target
+
+    if target is not None:
+      for i, ev in enumerate(events):
+        if ev.slot == 0 and (ev.left_pressed or ev.left_released):
+          events[i] = ev._replace(left_pressed=False, left_released=False)
+      if release is not None:
+        if self._pill_at(release.pos) == target:
+          self._apply_pill_action(target)
+        self._owning_pill = None
+      return
+
+    super()._process_mouse_events()
+
   def _draw_status_pills(self, rect: rl.Rectangle):
-    """Eco level and auto-follow status, stacked under the speed limit sign."""
+    """Eco level and auto-follow indicators, stacked under the speed limit sign."""
     self._refresh_status_pills()
+    self._pill_rects = []
     eco_text = f"ECO {self._eco_level}" if self._eco_level else "ECO"
-    for index, (text, active) in enumerate(((eco_text, self._eco_level > 0), ("FOLLOW", self._auto_follow))):
+    for index, (text, active, kind) in enumerate(((eco_text, self._eco_level > 0, "eco"),
+                                                  ("FOLLOW", self._auto_follow, "follow"))):
       size = 28
       pad = 24
-      width = measure_text_cached(self._font_bold, text, size).x + pad * 2
+      width = measure_text_cached(self._font_bold, text, size).x + pad * 2 + 14
       height = 50
       x = rect.x + rect.width - 60 - width
       y = rect.y + 45 + UI_CONFIG.set_speed_height + 14 + index * (height + 10)
       pill = rl.Rectangle(x, y, width, height)
+      self._pill_rects.append((pill, kind))
       rl.draw_rectangle_rounded(pill, 0.5, 8, COLORS.BLACK_TRANSLUCENT)
       rl.draw_rectangle_rounded_lines_ex(pill, 0.5, 8, 4, COLORS.BORDER_TRANSLUCENT if active else rl.Color(255, 255, 255, 30))
-      color = COLORS.ENGAGED if active else COLORS.DARK_GREY
-      rl.draw_text_ex(self._font_bold, text, rl.Vector2(x + pad, y + 9), size, 0, color)
+      dot = rl.Color(128, 216, 166, 255) if active else COLORS.DARK_GREY
+      rl.draw_circle(int(x + pad + 5), int(y + height / 2), 7, dot)
+      color = COLORS.WHITE if active else COLORS.GREY
+      rl.draw_text_ex(self._font_bold, text, rl.Vector2(x + pad + 26, y + 9), size, 0, color)
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
