@@ -262,6 +262,14 @@ class CarController(CarControllerBase):
     # without a set speed. Same idea as the Jeep, which has no 39 block.
     wp_active = lat or (not self._lkas_disabled and self._pacifica_under_39(CS) and self._has_white_panda() and self._calibration_done() and not relax)
 
+    # Stock ACC log for stop-and-go learning. Writes when slowing or stopped.
+    try:
+      if CS.out.cruiseState.enabled and (CS.out.vEgo < 5.0 or CS.out.aEgo < -0.3):
+        with open("/data/media/0/acc_log.txt", "a") as f:
+          f.write(f"{CS.out.vEgo:.2f},{CS.out.aEgo:.2f},{CS.out.standstill},{CC.actuators.accel:.2f},{CS.out.cruiseState.speed:.1f}\n")
+    except Exception:
+      pass
+
     # cruise buttons. Not gated on calibration, so ACC still comes on at start.
     if CS.button_counter != self.last_button_counter:
       self.last_button_counter = CS.button_counter

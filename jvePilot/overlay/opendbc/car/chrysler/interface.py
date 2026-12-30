@@ -34,7 +34,11 @@ class CarInterface(CarInterfaceBase):
     if candidate not in CUSW_CARS:
       # Separate comma's set speed from the car's PCM set speed so CarController
       # can adjust stock ACC to track the model's target speed.
-      ret.openpilotLongitudinalControl = True
+      try:
+        from openpilot.common.params import Params
+        ret.openpilotLongitudinalControl = bool(Params().get_bool("AlphaLongitudinalEnabled"))
+      except Exception:
+        ret.openpilotLongitudinalControl = False
       ret.pcmCruise = False
     ret.steerActuatorDelay = 0.1
     ret.steerLimitTimer = 0.4
