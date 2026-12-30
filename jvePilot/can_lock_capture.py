@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-CAN capture for discovering the Chrysler Pacifica fob frames.
+CAN capture for discovering Chrysler Pacifica fob and HVAC frames.
 
 Receive-only. Records the 'can' service to a timestamped log while you
-actuate each fob feature, dropping a MARK line at each step so every
+actuate each feature, dropping a MARK line at each step so every
 actuation can be isolated and diffed later. Sends nothing to the car.
 
 Run from the repo root on the comma three:
 
-    python3 -m jvePilot.can_lock_capture [--out PATH]
+    python3 -m jvePilot.can_lock_capture [--preset fob|hvac] [--out PATH]
 
-Car parked, engine on, in Park for the door steps; the prompts pause long
-enough to turn the engine off before remote start. Needs an interactive
-terminal so it can wait for your Enter between steps.
+Car parked, in Park. Needs an interactive terminal so it can wait for your
+Enter between steps. Edit the step lists freely; skip anything your trim
+does not have.
 """
 import argparse
 import os
@@ -77,45 +77,74 @@ def _summarize(path):
     print(f"  0x{addr}  {n}")
 
 
+# Two presses each so every payload can be proven replayable (no rolling
+# counter). Skip any button your fob lacks. Engine must be OFF for the
+# remote start pair; the prompts give time to set that up.
+FOB_STEPS = [
+  ("LOCK #1", 6),
+  ("LOCK #2             <- must match #1", 6),
+  ("UNLOCK #1", 6),
+  ("UNLOCK #2           <- must match #1", 6),
+  ("DRIVER DOOR OPEN #1", 6),
+  ("DRIVER DOOR OPEN #2       <- must match #1", 6),
+  ("PASSENGER DOOR OPEN #1", 6),
+  ("PASSENGER DOOR OPEN #2      <- must match #1", 6),
+  ("REAR GATE OPEN #1", 6),
+  ("REAR GATE OPEN #2         <- must match #1", 6),
+  ("DRIVER DOOR CLOSE #1", 6),
+  ("DRIVER DOOR CLOSE #2       <- must match #1", 6),
+  ("PASSENGER DOOR CLOSE #1", 6),
+  ("PASSENGER DOOR CLOSE #2      <- must match #1", 6),
+  ("REAR GATE CLOSE #1", 6),
+  ("REAR GATE CLOSE #2         <- must match #1", 6),
+  ("-- turn engine OFF, then: REMOTE START #1", 12),
+  ("REMOTE STOP #1", 12),
+  ("REMOTE START #2            <- must match #1", 12),
+  ("REMOTE STOP #2              <- must match #1", 12),
+]
+
+# Same idea for the climate panel: actuate each control twice so a
+# setpoint byte (which moves) is distinguishable from a pulse command
+# (which repeats). Toggles are shown in both states. Skip anything the
+# trim does not have.
+HVAC_STEPS = [
+  ("A/C POWER on #1", 6),
+  ("A/C POWER off #1", 6),
+  ("A/C POWER on #2       <- must match first on", 6),
+  ("TEMP up #1", 5),
+  ("TEMP up #2            <- compare: value moves or repeats?", 5),
+  ("TEMP down #1", 5),
+  ("TEMP down #2          <- must match first down", 5),
+  ("FAN up #1", 5),
+  ("FAN up #2             <- compare: level moves or repeats?", 5),
+  ("FAN down #1", 5),
+  ("FAN down #2           <- must match first down", 5),
+  ("MODE change #1", 6),
+  ("MODE change #2        <- next position in the cycle", 6),
+  ("RECIRC on", 6),
+  ("RECIRC off            <- must match first off", 6),
+  ("FRONT DEFROST on", 6),
+  ("FRONT DEFROST off     <- must match first off", 6),
+  ("REAR DEFROST on", 6),
+  ("REAR DEFROST off      <- must match first off", 6),
+]
+
+
 def main():
-  ap = argparse.ArgumentParser(description="Capture CAN for fob feature discovery (receive-only).")
-  ap.add_argument("--out", default=None, help="output log path (default: /tmp/can_lock_<timestamp>.log)")
+  ap = argparse.ArgumentParser(description="Capture CAN for fob/HVAC feature discovery (receive-only).")
+  ap.add_argument("--preset", choices=("fob", "hvac"), default="fob", help="which feature set to walk through")
+  ap.add_argument("--out", default=None, help="output log path (default: /tmp/can_<preset>_<timestamp>.log)")
   args = ap.parse_args()
 
-  out = args.out or f"/tmp/can_lock_{time.strftime('%Y%m%d_%H%M%S')}.log"
+  steps = HVAC_STEPS if args.preset == "hvac" else FOB_STEPS
+  out = args.out or f"/tmp/can_{args.preset}_{time.strftime('%Y%m%d_%H%M%S')}.log"
   sock = messaging.sub_sock("can", conflate=False, timeout=100)
   stop = threading.Event()
   lock = threading.Lock()
   stats = {"frames": 0}
 
   print(f"logging to {out}")
-  print("car parked, engine on, in Park. You will be prompted to turn the engine off before remote start. Ctrl-C to abort.\n")
-
-  # Two presses each so every payload can be proven replayable (no rolling
-  # counter). Skip any button your fob lacks. Engine must be OFF for the
-  # remote start pair; the prompts give time to set that up.
-  steps = [
-    ("LOCK #1", 6),
-    ("LOCK #2             <- must match #1", 6),
-    ("UNLOCK #1", 6),
-    ("UNLOCK #2           <- must match #1", 6),
-    ("DRIVER DOOR OPEN #1", 6),
-    ("DRIVER DOOR OPEN #2       <- must match #1", 6),
-    ("PASSENGER DOOR OPEN #1", 6),
-    ("PASSENGER DOOR OPEN #2      <- must match #1", 6),
-    ("REAR GATE OPEN #1", 6),
-    ("REAR GATE OPEN #2         <- must match #1", 6),
-    ("DRIVER DOOR CLOSE #1", 6),
-    ("DRIVER DOOR CLOSE #2       <- must match #1", 6),
-    ("PASSENGER DOOR CLOSE #1", 6),
-    ("PASSENGER DOOR CLOSE #2      <- must match #1", 6),
-    ("REAR GATE CLOSE #1", 6),
-    ("REAR GATE CLOSE #2         <- must match #1", 6),
-    ("-- turn engine OFF, then: REMOTE START #1", 12),
-    ("REMOTE STOP #1", 12),
-    ("REMOTE START #2            <- must match #1", 12),
-    ("REMOTE STOP #2              <- must match #1", 12),
-  ]
+  print("car parked, in Park. Follow the prompts; Ctrl-C to abort.\n")
 
   try:
     with open(out, "w") as fh:
