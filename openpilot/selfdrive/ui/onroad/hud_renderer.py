@@ -209,18 +209,21 @@ class HudRenderer(Widget):
     if upcoming == name:
       upcoming = ""
     size = road_text_size()
+    bottom_margin = 24
+    line_gap = 12
     text_size = measure_text_cached(self._font_medium, name, size)
-    name_y = rect.y + rect.height - (70 + (size + 12 if upcoming else 0))
+    name_y = rect.y + rect.height - bottom_margin - text_size.y
+    if upcoming:
+      label = "Coming up  " + upcoming
+      label_size = measure_text_cached(self._font_medium, label, size)
+      label_y = rect.y + rect.height - bottom_margin - label_size.y
+      name_y = label_y - line_gap - text_size.y
+      rl.draw_text_ex(
+        self._font_medium, label,
+        rl.Vector2(rect.x + (rect.width - label_size.x) / 2, label_y),
+        size, 0, COLORS.WHITE_TRANSLUCENT,
+      )
     rl.draw_text_ex(self._font_medium, name, rl.Vector2(rect.x + (rect.width - text_size.x) / 2, name_y), size, 0, COLORS.WHITE_TRANSLUCENT)
-    if not upcoming:
-      return
-    label = "Coming up  " + upcoming
-    label_size = measure_text_cached(self._font_medium, label, size)
-    rl.draw_text_ex(
-      self._font_medium, label,
-      rl.Vector2(rect.x + (rect.width - label_size.x) / 2, rect.y + rect.height - 70),
-      size, 0, COLORS.WHITE_TRANSLUCENT,
-    )
 
   def _draw_speed_limit(self, rect: rl.Rectangle) -> None:
     """Posted limit at the top right. Hidden when the saved streets have no speed."""
