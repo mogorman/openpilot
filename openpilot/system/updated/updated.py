@@ -243,6 +243,7 @@ class Updater:
     if b is None:
       b = self.get_branch(BASEDIR)
     b = {
+      ("tici", "release3"): "release-tici",
       ("tizi", "release3"): "release-tizi",
       ("tizi", "release3-staging"): "release-tizi-staging",
       ("mici", "release3"): "release-mici",
