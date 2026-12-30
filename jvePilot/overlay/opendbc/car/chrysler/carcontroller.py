@@ -233,10 +233,10 @@ class CarController(CarControllerBase):
                          int(p.get("AutoFollowSpeed23", return_default=True) or 30) * CV.MPH_TO_MS,
                          int(p.get("AutoFollowSpeed34", return_default=True) or 65) * CV.MPH_TO_MS]
       # Lock commands are polled here but only acted on near standstill, in update().
-      cmd = p.get("JveLockCommand", return_default=True) or b""
-      if cmd in (b"lock", b"unlock"):
+      cmd = (p.get("JveLockCommand", return_default=True) or "").strip().lower()
+      if cmd in JVE_LOCK_BYTES:
         p.remove("JveLockCommand")
-        self._lock_cmd = cmd.decode()
+        self._lock_cmd = cmd
         self._lock_frames = JVE_LOCK_BURST
     except Exception:
       pass
