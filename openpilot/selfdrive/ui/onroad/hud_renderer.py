@@ -94,7 +94,7 @@ class HudRenderer(Widget):
     except Exception:
       pass
 
-  def _pill_at(self, pos: rl.MousePos) -> str | None:
+  def _pill_at(self, pos):
     for rect, kind in self._pill_rects:
       if rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), rect):
         return kind
