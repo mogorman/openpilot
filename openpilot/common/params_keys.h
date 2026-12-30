@@ -37,6 +37,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoFollowSpeed12", {PERSISTENT, INT, "15"}},
     {"AutoFollowSpeed23", {PERSISTENT, INT, "30"}},
     {"AutoFollowSpeed34", {PERSISTENT, INT, "65"}},
+    {"JveLockCommand", {CLEAR_ON_MANAGER_START | DONT_LOG, STRING}},
     {"BlindspotHighlight", {PERSISTENT, BOOL, "1"}},
     {"jvePilot.settings.steer.pid", {PERSISTENT, BOOL, "0"}},
     {"jvePilot.settings.steer.noMinimum", {PERSISTENT, BOOL, "0"}},

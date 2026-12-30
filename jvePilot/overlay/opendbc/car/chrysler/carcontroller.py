@@ -77,6 +77,11 @@ JVE_MAX_FUTURE_DECEL = 6 * CV.MPH_TO_MS
 JVE_BUTTON_LONG_PRESS_FRAMES = 50
 # Minimum frames between two auto-follow gap presses.
 JVE_AF_PRESS_GAP_FRAMES = 50
+# Keyless hub fob frame: byte for byte what the fob broadcasts when locked or
+# unlocked, replayed a few times so one dropped frame does not lose the press.
+JVE_LOCK_BYTES = {"lock": b"\x21\x00\x00\x88\x00\x00", "unlock": b"\x23\x00\x00\x88\x00\x00"}
+JVE_LOCK_BURST = 8
+JVE_LOCK_MAX_SPEED = 0.5   # m/s, doors only move near standstill
 
 
 class CarController(CarControllerBase):
@@ -151,6 +156,8 @@ class CarController(CarControllerBase):
     self._lkas_button_prev = False
     self._acc_on_until = JVE_ACC_ON_FRAMES
     self._older_eps = not (CP.flags & ChryslerFlags.HIGHER_MIN_STEERING_SPEED)
+    self._lock_cmd = ""
+    self._lock_frames = 0
 
   def _calibration_done(self):
     """LKAS stays off only while 1.0 reports the camera is not calibrated."""
@@ -225,6 +232,12 @@ class CarController(CarControllerBase):
       self._af_speeds = [int(p.get("AutoFollowSpeed12", return_default=True) or 15) * CV.MPH_TO_MS,
                          int(p.get("AutoFollowSpeed23", return_default=True) or 30) * CV.MPH_TO_MS,
                          int(p.get("AutoFollowSpeed34", return_default=True) or 65) * CV.MPH_TO_MS]
+      # Lock commands are polled here but only acted on near standstill, in update().
+      cmd = p.get("JveLockCommand", return_default=True) or b""
+      if cmd in (b"lock", b"unlock"):
+        p.remove("JveLockCommand")
+        self._lock_cmd = cmd.decode()
+        self._lock_frames = JVE_LOCK_BURST
     except Exception:
       pass
 
@@ -346,6 +359,12 @@ class CarController(CarControllerBase):
     self.read_target_params()
     self._track_set_buttons(CS)
     self._steer_switch(CS)
+
+    # Pending lock command. Waits for a stop rather than firing mid-drive;
+    # a new command simply replaces the old one.
+    if self._lock_frames > 0 and (CS.out.standstill or CS.out.vEgo < JVE_LOCK_MAX_SPEED):
+      self._lock_frames -= 1
+      can_sends.append((0x1C0, JVE_LOCK_BYTES[self._lock_cmd], 0))
 
     relax = self._relax_wheel(CS)
     # Long on: also steer over ~4 mph in Drive without Set, but only with a white panda.
