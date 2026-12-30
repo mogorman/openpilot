@@ -167,6 +167,8 @@ class CarController(CarControllerBase):
     self._older_eps = not (CP.flags & ChryslerFlags.HIGHER_MIN_STEERING_SPEED)
     self._lock_cmd = ""
     self._lock_frames = 0
+    self._hvac_level = 0
+    self._hvac_frames = 0
 
   def _calibration_done(self):
     """LKAS stays off only while 1.0 reports the camera is not calibrated."""
@@ -247,6 +249,11 @@ class CarController(CarControllerBase):
         p.remove("JveLockCommand")
         self._lock_cmd = cmd
         self._lock_frames = JVE_LOCK_BURST
+      elif cmd.startswith("fan") and cmd[3:].isdigit() and int(cmd[3:]) < 6:
+        # Experimental blower probe: 0x3CE is the captured HVAC level frame.
+        p.remove("JveLockCommand")
+        self._hvac_level = int(cmd[3:])
+        self._hvac_frames = JVE_LOCK_BURST
     except Exception:
       pass
 
@@ -374,6 +381,12 @@ class CarController(CarControllerBase):
     if self._lock_frames > 0 and (CS.out.standstill or CS.out.vEgo < JVE_LOCK_MAX_SPEED):
       self._lock_frames -= 1
       can_sends.append((0x1C0, JVE_LOCK_BYTES[self._lock_cmd], 0))
+
+    # Experimental blower probe, same standstill gate. Byte 0 is the level;
+    # the tail matches the captured idle frame.
+    if self._hvac_frames > 0 and (CS.out.standstill or CS.out.vEgo < JVE_LOCK_MAX_SPEED):
+      self._hvac_frames -= 1
+      can_sends.append((0x3CE, bytes([self._hvac_level, 0x0F, 0x64, 0x64, 0x7F]), 0))
 
     relax = self._relax_wheel(CS)
     # Long on: also steer over ~4 mph in Drive without Set, but only with a white panda.

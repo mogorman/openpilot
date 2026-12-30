@@ -241,6 +241,9 @@ static safety_config chrysler_init(uint16_t param) {
     // The keyless hub broadcasts this when the fob lock/unlock is pressed.
     // Replaying it is how jvePilot fires the door locks.
     {0x1C0U, 0, 6, .check_relay = false},
+    // Blower level frame captured from the HVAC head. Experimental: testing
+    // whether replaying it commands the blower or only mirrors its state.
+    {0x3CEU, 0, 5, .check_relay = false},
   };
 
   static const CanMsg CHRYSLER_RAM_DT_TX_MSGS[] = {
