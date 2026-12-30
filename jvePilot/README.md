@@ -112,3 +112,4 @@ Once it's saved, it works with no signal. If the download gets cut off, it picks
 - **Reverse ACC +/- steps** makes a quick tap of the cruise buttons change the speed by 5 mph and a hold change it by 1.
 - **Auto follow distance** picks the gap bars for your speed. The three speeds under it set where each gap change happens.
 - **Steer-loss chime** beeps when the speed drops below what the steering needs. Off stays quiet.
+- **Blind spot highlight** draws a red band beside the path when a car is detected alongside you. **PID steering** and **Low-speed steering** carry over the beta's finer tuning knobs: the older steering tune and steering below the stock minimum speed.

@@ -267,11 +267,21 @@ def below_steer_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.S
     except Exception:
       _steer_loss_params = False
   chime = True
+  lkas_off = False
   if _steer_loss_params:
     try:
       chime = _steer_loss_params.get_bool("SteerLossAudioAlert")
+      # Dash LKAS button off: point at the button instead, like the old beta.
+      lkas_off = _steer_loss_params.get_bool("LkasDisabled")
     except Exception:
       chime = True
+      lkas_off = False
+  if lkas_off:
+    return Alert(
+      "Steering Disabled",
+      "Press the LKAS button on the dash to enable",
+      AlertStatus.userPrompt, AlertSize.small,
+      Priority.LOW, VisualAlert.steerRequired, AudibleAlert.none, 1.8)
   return Alert(
     f"Steer Assist Unavailable Below {get_display_speed(CP.minSteerSpeed, metric)}",
     "",

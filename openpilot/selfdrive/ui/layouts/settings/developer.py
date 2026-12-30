@@ -185,7 +185,7 @@ class DeveloperLayout(Widget):
     self._eco_level_item = button_item(
       lambda: f"ACC eco level: {['off', 'eco 1', 'eco 2'][self._eco_level()]}",
       lambda: tr("change"),
-      description=lambda: tr("Limits how far the set speed may climb above your current speed, and how fast it climbs. Eco 1 is gentlest."),
+      description=lambda: tr("Limits how far the set speed may climb above your current speed, and how fast it climbs. Eco 2 restricts both further."),
       callback=self._on_eco_cycle,
     )
     self._eco_gap1_item = ListItem(
@@ -201,16 +201,16 @@ class DeveloperLayout(Widget):
                                lambda: self._jve_step("AccEcoSpeedAhead2", 1, 1, 100, 5)),
     )
     self._eco_accel1_item = ListItem(
-      title=lambda: f"Eco 1 max accel: {self._jve_num('AccEcoMaxAccel1', 1.0):g} m/s²",
+      title=lambda: f"Eco 1 max accel: {self._jve_num('AccEcoMaxAccel1', 1.5):g} m/s²",
       description=lambda: tr("How quickly the set speed is allowed to climb in eco 1. Lower is gentler."),
-      action_item=_StepButtons(lambda: self._jve_step("AccEcoMaxAccel1", -0.1, 0, 2, 1.0),
-                               lambda: self._jve_step("AccEcoMaxAccel1", 0.1, 0, 2, 1.0)),
+      action_item=_StepButtons(lambda: self._jve_step("AccEcoMaxAccel1", -0.1, 0, 2, 1.5),
+                               lambda: self._jve_step("AccEcoMaxAccel1", 0.1, 0, 2, 1.5)),
     )
     self._eco_accel2_item = ListItem(
-      title=lambda: f"Eco 2 max accel: {self._jve_num('AccEcoMaxAccel2', 1.5):g} m/s²",
+      title=lambda: f"Eco 2 max accel: {self._jve_num('AccEcoMaxAccel2', 1.0):g} m/s²",
       description=lambda: tr("How quickly the set speed is allowed to climb in eco 2. Lower is gentler."),
-      action_item=_StepButtons(lambda: self._jve_step("AccEcoMaxAccel2", -0.1, 0, 2, 1.5),
-                               lambda: self._jve_step("AccEcoMaxAccel2", 0.1, 0, 2, 1.5)),
+      action_item=_StepButtons(lambda: self._jve_step("AccEcoMaxAccel2", -0.1, 0, 2, 1.0),
+                               lambda: self._jve_step("AccEcoMaxAccel2", 0.1, 0, 2, 1.0)),
     )
     self._slow_curves_toggle = toggle_item(
       lambda: tr("Slow in curves"),
@@ -266,6 +266,24 @@ class DeveloperLayout(Widget):
       action_item=_StepButtons(lambda: self._jve_step("AutoFollowSpeed34", -5, 0, 300, 65),
                                lambda: self._jve_step("AutoFollowSpeed34", 5, 0, 300, 65)),
     )
+    self._blindspot_toggle = toggle_item(
+      lambda: tr("Blind spot highlight"),
+      description=lambda: tr("Draws a red band beside the path when a car is detected alongside you. Off keeps the road clean."),
+      initial_state=self._params.get_bool("BlindspotHighlight"),
+      callback=self._on_blindspot_highlight,
+    )
+    self._pid_steering_toggle = toggle_item(
+      lambda: tr("PID steering"),
+      description=lambda: tr("Uses the legacy PID steering tune instead of torque control. Flip it and compare if your car steers oddly."),
+      initial_state=self._params.get_bool("jvePilot.settings.steer.pid"),
+      callback=self._on_pid_steering,
+    )
+    self._low_speed_steer_toggle = toggle_item(
+      lambda: tr("Low-speed steering"),
+      description=lambda: tr("Keeps steering active below the stock minimum speed, for older electric power steering. Off restores the limit."),
+      initial_state=self._params.get_bool("jvePilot.settings.steer.noMinimum"),
+      callback=self._on_low_speed_steer,
+    )
     self._county_button = button_item(
       lambda: tr("Download this county street name data"),
       county_button,
@@ -301,6 +319,9 @@ class DeveloperLayout(Widget):
       self._af_speed12_item,
       self._af_speed23_item,
       self._af_speed34_item,
+      self._blindspot_toggle,
+      self._pid_steering_toggle,
+      self._low_speed_steer_toggle,
       self._speed_limit_toggle,
       self._street_names_toggle,
       self._street_size_item,
@@ -361,6 +382,9 @@ class DeveloperLayout(Widget):
       ("SteerLossAudioAlert", self._steer_loss_chime_toggle),
       ("ReverseAccButtonStep", self._reverse_acc_step_toggle),
       ("AutoFollow", self._auto_follow_toggle),
+      ("BlindspotHighlight", self._blindspot_toggle),
+      ("jvePilot.settings.steer.pid", self._pid_steering_toggle),
+      ("jvePilot.settings.steer.noMinimum", self._low_speed_steer_toggle),
       ("SpeedLimit", self._speed_limit_toggle),
       ("StreetNames", self._street_names_toggle),
     ):
@@ -435,6 +459,15 @@ class DeveloperLayout(Widget):
 
   def _on_auto_follow(self, state: bool):
     self._params.put_bool("AutoFollow", state, block=True)
+
+  def _on_blindspot_highlight(self, state: bool):
+    self._params.put_bool("BlindspotHighlight", state, block=True)
+
+  def _on_pid_steering(self, state: bool):
+    self._params.put_bool("jvePilot.settings.steer.pid", state, block=True)
+
+  def _on_low_speed_steer(self, state: bool):
+    self._params.put_bool("jvePilot.settings.steer.noMinimum", state, block=True)
 
   def _on_county(self):
     start_county_download()

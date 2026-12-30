@@ -69,6 +69,7 @@ class ModelRenderer(Widget):
     self._chime_checks = 0
     self._chime_armed = True
     self._green_count = 0
+    self._blindspot_on = True
 
     # Initialize ModelPoints objects
     self._path = ModelPoints()
@@ -216,6 +217,7 @@ class ModelRenderer(Widget):
         if self._chime_params is None:
           self._chime_params = Params()
         self._chime_on = self._chime_params.get_bool("PathChime")
+        self._blindspot_on = self._chime_params.get_bool("BlindspotHighlight")
       if not self._chime_on:
         self._chime_armed = True
         self._green_count = 0
@@ -356,6 +358,8 @@ class ModelRenderer(Widget):
 
     Built from the path itself so it stays parallel and reaches the bottom of the screen.
     """
+    if not self._blindspot_on:
+      return
     if not ui_state.received_since_started("carState"):
       return
     if self._path.raw_points.shape[0] < 2:
