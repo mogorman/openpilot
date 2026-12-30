@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
-CAN capture for discovering the Chrysler Pacifica door-lock frame.
+CAN capture for discovering the Chrysler Pacifica fob frames.
 
 Receive-only. Records the 'can' service to a timestamped log while you
-actuate the locks, dropping a MARK line at each step so every actuation
-can be isolated and diffed later. Sends nothing to the car.
+actuate each fob feature, dropping a MARK line at each step so every
+actuation can be isolated and diffed later. Sends nothing to the car.
 
 Run from the repo root on the comma three:
 
     python3 -m jvePilot.can_lock_capture [--out PATH]
 
-Car parked, engine on, in Park. Needs an interactive terminal so it can
-wait for your Enter between steps.
+Car parked, engine on, in Park for the door steps; the prompts pause long
+enough to turn the engine off before remote start. Needs an interactive
+terminal so it can wait for your Enter between steps.
 """
 import argparse
 import os
@@ -77,7 +78,7 @@ def _summarize(path):
 
 
 def main():
-  ap = argparse.ArgumentParser(description="Capture CAN for door-lock discovery (receive-only).")
+  ap = argparse.ArgumentParser(description="Capture CAN for fob feature discovery (receive-only).")
   ap.add_argument("--out", default=None, help="output log path (default: /tmp/can_lock_<timestamp>.log)")
   args = ap.parse_args()
 
@@ -88,17 +89,32 @@ def main():
   stats = {"frames": 0}
 
   print(f"logging to {out}")
-  print("car parked, engine on, in Park. Ctrl-C to abort.\n")
+  print("car parked, engine on, in Park. You will be prompted to turn the engine off before remote start. Ctrl-C to abort.\n")
 
-  # edit/skip steps freely; the two LOCK and two UNLOCK presses are what
-  # settle the replayable-vs-rolling-token question, so keep both pairs.
+  # Two presses each so every payload can be proven replayable (no rolling
+  # counter). Skip any button your fob lacks. Engine must be OFF for the
+  # remote start pair; the prompts give time to set that up.
   steps = [
-    ("FOB LOCK press #1", 6),
-    ("FOB UNLOCK press #1", 6),
-    ("FOB LOCK press #2       <- compare with #1", 6),
-    ("FOB UNLOCK press #2      <- compare with #1", 6),
-    ("INTERIOR switch LOCK     (skip if no switch)", 6),
-    ("INTERIOR switch UNLOCK   (skip if no switch)", 6),
+    ("LOCK #1", 6),
+    ("LOCK #2             <- must match #1", 6),
+    ("UNLOCK #1", 6),
+    ("UNLOCK #2           <- must match #1", 6),
+    ("DRIVER DOOR OPEN #1", 6),
+    ("DRIVER DOOR OPEN #2       <- must match #1", 6),
+    ("PASSENGER DOOR OPEN #1", 6),
+    ("PASSENGER DOOR OPEN #2      <- must match #1", 6),
+    ("REAR GATE OPEN #1", 6),
+    ("REAR GATE OPEN #2         <- must match #1", 6),
+    ("DRIVER DOOR CLOSE #1", 6),
+    ("DRIVER DOOR CLOSE #2       <- must match #1", 6),
+    ("PASSENGER DOOR CLOSE #1", 6),
+    ("PASSENGER DOOR CLOSE #2      <- must match #1", 6),
+    ("REAR GATE CLOSE #1", 6),
+    ("REAR GATE CLOSE #2         <- must match #1", 6),
+    ("-- turn engine OFF, then: REMOTE START #1", 12),
+    ("REMOTE STOP #1", 12),
+    ("REMOTE START #2            <- must match #1", 12),
+    ("REMOTE STOP #2              <- must match #1", 12),
   ]
 
   try:
