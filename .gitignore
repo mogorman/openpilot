@@ -21,6 +21,7 @@ bin/
 /rednose
 /teleoprtc
 /tinygrad
+/tinygrad_repo
 
 *.mp4
 *.dylib
