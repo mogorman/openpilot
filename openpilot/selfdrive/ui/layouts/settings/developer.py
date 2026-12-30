@@ -6,6 +6,7 @@ from openpilot.system.ui.widgets.list_view import ItemAction, ListItem, button_i
 from openpilot.selfdrive.navigation.county import county_button, county_detail, start_county_download
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.system.ui.widgets.keyboard import Keyboard
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -291,6 +292,45 @@ class DeveloperLayout(Widget):
       callback=self._on_county,
     )
 
+    # MQTT bridge to Home Assistant
+    self._mqtt_toggle = toggle_item(
+      lambda: tr("MQTT bridge"),
+      description=lambda: tr("Publishes car state to Home Assistant over MQTT and accepts lock and remote start commands."),
+      initial_state=self._params.get_bool("JveMqttEnabled"),
+      callback=self._on_mqtt_enabled,
+    )
+    self._mqtt_keys = Keyboard(min_text_size=0)
+    self._mqtt_pw_keys = Keyboard(min_text_size=0, password_mode=True, show_password_toggle=True)
+    self._mqtt_host_item = self._mqtt_field_item(
+      "MQTT host", "JveMqttHost", "",
+      "Broker host name or URI. A port in the address, like mqtt://192.168.1.10:1883, overrides the port setting.",
+    )
+    self._mqtt_port_item = self._mqtt_field_item(
+      "MQTT port", "JveMqttPort", "1883",
+      "Broker port. Default 1883.",
+    )
+    self._mqtt_user_item = self._mqtt_field_item(
+      "MQTT username", "JveMqttUsername", "",
+      "Broker username, if the broker needs one.",
+    )
+    self._mqtt_pass_item = self._mqtt_field_item(
+      "MQTT password", "JveMqttPassword", "",
+      "Broker password, if the broker needs one.",
+      password=True,
+    )
+    self._mqtt_base_item = self._mqtt_field_item(
+      "MQTT base topic", "JveMqttBaseTopic", "jve/pacifica",
+      "Topic prefix for state, availability and command topics.",
+    )
+    self._mqtt_disc_item = self._mqtt_field_item(
+      "MQTT discovery prefix", "JveMqttDiscoveryPrefix", "homeassistant",
+      "Home Assistant MQTT discovery prefix.",
+    )
+    self._mqtt_name_item = self._mqtt_field_item(
+      "MQTT device name", "JveMqttDeviceName", "Pacifica",
+      "Name of the car as a device in Home Assistant.",
+    )
+
     self._scroller = Scroller([
       self._adb_toggle,
       self._ssh_toggle,
@@ -326,6 +366,14 @@ class DeveloperLayout(Widget):
       self._street_names_toggle,
       self._street_size_item,
       self._county_button,
+      self._mqtt_toggle,
+      self._mqtt_host_item,
+      self._mqtt_port_item,
+      self._mqtt_user_item,
+      self._mqtt_pass_item,
+      self._mqtt_base_item,
+      self._mqtt_disc_item,
+      self._mqtt_name_item,
     ], line_separator=True, spacing=0)
 
     # Toggles should be not available to change in onroad state
@@ -387,6 +435,7 @@ class DeveloperLayout(Widget):
       ("jvePilot.settings.steer.noMinimum", self._low_speed_steer_toggle),
       ("SpeedLimit", self._speed_limit_toggle),
       ("StreetNames", self._street_names_toggle),
+      ("JveMqttEnabled", self._mqtt_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
 
@@ -471,6 +520,59 @@ class DeveloperLayout(Widget):
 
   def _on_county(self):
     start_county_download()
+
+  def _on_mqtt_enabled(self, state: bool):
+    self._params.put_bool("JveMqttEnabled", state, block=True)
+
+  def _mqtt_raw(self, key) -> str:
+    try:
+      val = self._params.get(key, return_default=True)
+      return "" if val is None else str(val)
+    except Exception:
+      return ""
+
+  def _mqtt_val(self, key, default) -> str:
+    val = self._mqtt_raw(key).strip()
+    return val if val else default
+
+  def _mqtt_field_item(self, title, key, default, desc, password=False):
+    item = button_item(
+      lambda: tr(title),
+      lambda: tr("edit"),
+      description=lambda: tr(desc),
+      callback=lambda: self._edit_mqtt_field(title, key, default, password),
+    )
+    if password:
+      item.action_item.set_value(
+        lambda: "••••" if self._mqtt_raw(key) else tr("not set")
+      )
+    else:
+      item.action_item.set_value(lambda: self._mqtt_val(key, default) or tr("not set"))
+    return item
+
+  def _edit_mqtt_field(self, title, key, default, password=False):
+    kb = self._mqtt_pw_keys if password else self._mqtt_keys
+    kb.clear()
+    kb.set_text(self._mqtt_raw(key).strip() or default)
+    kb.set_title(tr("Enter ") + tr(title))
+
+    def on_result(result):
+      if result != DialogResult.CONFIRM:
+        return
+      val = kb.text.strip()
+      if key == "JveMqttPort":
+        try:
+          port = int(val) if val else int(default)
+          if not 1 <= port <= 65535:
+            raise ValueError
+        except ValueError:
+          return
+        self._params.put(key, port, block=True)
+      else:
+        self._params.put(key, val, block=True)
+
+    kb.set_callback(on_result)
+    gui_app.push_widget(kb)
 
   def _on_enable_adb(self, state: bool):
     self._params.put_bool("AdbEnabled", state, block=True)
