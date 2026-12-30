@@ -108,7 +108,14 @@ class CarInterface(CarInterfaceBase):
       # TODO: Durango 2020 may be able to steer to zero once above 38 kph
       ret.minSteerSpeed = 17.5  # m/s 17 on the way up, 13 on the way down once engaged.
 
+    # White panda sends 0x4FF. Beta persisted the setting the first time it
+    # saw one so low-speed steering stayed allowed across boots.
     if (0x4FF in fingerprint[0]) or _jve_bool("jvePilot.settings.steer.noMinimum"):
+      try:
+        from openpilot.common.params import Params
+        Params().put_bool_nonblocking("jvePilot.settings.steer.noMinimum", True)
+      except Exception:
+        pass
       ret.minSteerSpeed = -0.1
     ret.centerToFront = ret.wheelbase * 0.44
     if (0x62cc033 if candidate in CUSW_CARS else 0x2d0) in fingerprint[0]:
