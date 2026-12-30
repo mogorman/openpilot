@@ -1,9 +1,12 @@
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, structs
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_meas_steer_torque_limits
 from opendbc.car.chrysler import chryslercan
-from opendbc.car.chrysler.values import CAR, RAM_CARS, CarControllerParams
+from opendbc.car.chrysler.values import CAR, RAM_CARS, CarControllerParams, ChryslerFlags
 from opendbc.car.interfaces import CarControllerBase
+from openpilot.cereal import log, messaging
+from openpilot.common.params import Params
 
 GearShifter = structs.CarState.GearShifter
 
@@ -36,7 +39,6 @@ _PACIFICA = {
   CAR.CHRYSLER_PACIFICA_2019_HYBRID,
   CAR.CHRYSLER_PACIFICA_2020,
 }
-JVE_PACIFICA_LIE_SPEED = 17.5  # m/s, 39 mph
 # Chrysler reports Drive as low. Accept both.
 _DRIVE_GEARS = (GearShifter.drive, GearShifter.low)
 
@@ -52,11 +54,20 @@ JVE_HARD_ANGLE = 180.0
 JVE_ACC_ON_FRAMES = 500
 # EPS faults if the control bit rises the same frame torque appears.
 JVE_BIT_DELAY = 70
-JVE_CURVE_MIN_SPEED = 5.0
-JVE_CURVE_MAX_DROP = 3.6   # m/s, 8 mph under current speed
-JVE_CURVE_TAP_GAP = 0.6    # s, one tap is 1 mph. Faster is a held button, which is 5 mph.
-JVE_SHORT_PRESS = 0.45     # s, shorter than this is a tap
-JVE_MPH = 2.2369362920544
+JVE_ACC_MIN_SPEED = 5.0
+JVE_ACC_MAX_DROP = 8.9     # m/s, 20 mph under current speed
+JVE_ACC_TAP_GAP = 0.6      # s, normal 1 mph tap interval (~1.67 mph/s)
+JVE_ACC_FAST_DECEL_GAP = 0.3  # s, faster 1 mph tap interval when braking > 3 mph over target (~3.3 mph/s)
+JVE_ACC_FAST_DECEL_ERR = 3.0 * CV.MPH_TO_MS
+JVE_SPEED_TOL = 0.22       # m/s, half of 1 mph (0.447 m/s) so ACC reaches exact set speed without hunting
+JVE_MODEL_HORIZON_N = 17   # first 17 points of ModelConstants.T_IDXS (0..2.5 s)
+JVE_ACC_PERSONALITY_CAP = {
+  log.LongitudinalPersonality.aggressive: 16.0 * CV.MPH_TO_MS,
+  log.LongitudinalPersonality.standard: 8.0 * CV.MPH_TO_MS,
+  log.LongitudinalPersonality.relaxed: 4.0 * CV.MPH_TO_MS,
+}
+JVE_EXTEND_FUTURE_ACCEL = 10 * CV.MPH_TO_MS
+JVE_MAX_FUTURE_DECEL = 6 * CV.MPH_TO_MS
 
 
 class CarController(CarControllerBase):
@@ -67,11 +78,23 @@ class CarController(CarControllerBase):
     self.hud_count = 0
     self.next_lkas_control_change = 0
     self.lkas_control_bit_prev = False
-    self.last_button_frame = 0
-    self.auto_enable_acc = True
+    self.last_button_counter = -1
+    self._acc_on_start = True
+    self._lkas_disabled = False
+    self._params = Params()
+    try:
+      self._acc_on_start = bool(self._params.get("AccOnStart", return_default=True))
+    except Exception:
+      self._acc_on_start = True
+    try:
+      self._lkas_disabled = bool(self._params.get_bool("LkasDisabled"))
+    except Exception:
+      self._lkas_disabled = False
+    self.auto_enable_acc = self._acc_on_start and not self._lkas_disabled
     self._cal_sm = None
     self._cal_status = None
     self._cal_failed = False
+    self._long_sm = None
 
     self.packer = CANPacker(dbc_names[Bus.pt])
     self.params = CarControllerParams(CP)
@@ -80,23 +103,18 @@ class CarController(CarControllerBase):
     self._steer_down = self.params.STEER_DELTA_DOWN
     self.brake_hold_decel = 0.0
     self.last_das_3_counter = -1
-    self._brake_hold_on = False
-    self._bh_params = None
-    self._curve_on = False
-    self._curve_checks = 0
-    self._curve_target = None
-    self._user_set = None
-    self._curve_tap_frame = -1000
-    self._sp5_on = False
+    self._brake_hold_on = None
+    self._param_checks = 0
+    self._is_metric = False
+    self._personality = log.LongitudinalPersonality.standard
+    self.last_target = 0.0
+    self._target_smooth = None
+    self._acc_tap_frame = -1000
     self._prev_up = False
     self._prev_down = False
-    self._press_start = 0
-    self._press_down = False
-    self._extend_until = 0
-    self._extend_down = False
-    self._snap_mph = None
-    self._snap_next = 0
-    self._snap_until = 0
+    self._lkas_button_prev = False
+    self._acc_on_until = JVE_ACC_ON_FRAMES
+    self._older_eps = not (CP.flags & ChryslerFlags.HIGHER_MIN_STEERING_SPEED)
 
   def _calibration_done(self):
     """LKAS stays off only while 1.0 reports the camera is not calibrated."""
@@ -104,8 +122,6 @@ class CarController(CarControllerBase):
       return True
     if self._cal_sm is None:
       try:
-        from openpilot.cereal import log
-        import openpilot.cereal.messaging as messaging
         self._cal_status = log.ExtrinsicsCalibration.Status.calibrated
         self._cal_sm = messaging.SubMaster(['extrinsicsCalibration'])
       except Exception:
@@ -125,7 +141,7 @@ class CarController(CarControllerBase):
     or the EPS rejects torque. Force it even when ACC is not set."""
     if self.CP.carFingerprint not in _PACIFICA:
       return False
-    if CS.out.vEgo >= JVE_PACIFICA_LIE_SPEED:
+    if CS.out.vEgo >= self.CP.minSteerSpeed:
       return False
     if CS.out.gearShifter not in _DRIVE_GEARS:
       return False
@@ -140,7 +156,6 @@ class CarController(CarControllerBase):
     self._wp_frame = self.frame
     try:
       if getattr(self, "_wp_sm", None) is None:
-        import openpilot.cereal.messaging as messaging
         self._wp_sm = messaging.SubMaster(["can"])
       self._wp_sm.update(0)
       if self._wp_sm.seen["can"]:
@@ -152,142 +167,174 @@ class CarController(CarControllerBase):
       return False
     return False
 
-  def _read_curve(self):
+  def read_target_params(self):
     try:
-      self._curve_checks += 1
-      if self._curve_checks % 20 != 1 and self._curve_target is not None:
+      self._param_checks += 1
+      if self._param_checks % 20 != 1:
         return
-      from openpilot.common.params import Params
-      if not hasattr(self, "_curve_params"):
-        self._curve_params = Params()
-      self._curve_on = self._curve_params.get_bool("CurveSlow")
-      raw = self._curve_params.get("CurveTarget")
-      self._curve_target = float(raw) if raw not in (None, b"", "") else None
+      self._is_metric = self._params.get_bool("IsMetric")
+      self._personality = self._params.get("LongitudinalPersonality", return_default=True)
     except Exception:
-      self._curve_on = False
-      self._curve_target = None
+      pass
+
+  def _model_target_speed(self):
+    """Target speed (m/s) from near-term modelV2 (0..2.5 s) blended with longitudinalPlan.aTarget."""
+    try:
+      if self._long_sm is None:
+        self._long_sm = messaging.SubMaster(['longitudinalPlan', 'modelV2'])
+      self._long_sm.update(0)
+      if not self._long_sm.seen['modelV2']:
+        return None
+      model = self._long_sm['modelV2']
+      speeds = list(model.velocity.x)[:JVE_MODEL_HORIZON_N]
+      accels = list(model.acceleration.x)[:JVE_MODEL_HORIZON_N]
+      if not len(speeds) or not len(accels):
+        return None
+      mean_speed = float(sum(speeds) / len(speeds))
+      mean_accel = float(sum(accels) / len(accels))
+      if self._long_sm.seen['longitudinalPlan']:
+        lp = self._long_sm['longitudinalPlan']
+        if bool(lp.shouldStop):
+          self._target_smooth = 0.0
+          self.last_target = 0.0
+          return 0.0
+        if lp.longitudinalPlanSource == log.LongitudinalPlan.LongitudinalPlanSource.cruise:
+          self._target_smooth = None
+          return None
+        a_target = float(lp.aTarget)
+        accel = min(mean_accel, a_target) if (a_target < 0.0 or mean_accel < -0.2) else max(mean_accel, a_target)
+      else:
+        if bool(model.action.shouldStop):
+          self._target_smooth = 0.0
+          self.last_target = 0.0
+          return 0.0
+        accel = mean_accel
+      extend_future = max(-JVE_MAX_FUTURE_DECEL, min(accel * 4.0, JVE_EXTEND_FUTURE_ACCEL))
+      return self.acc_hysteresis(mean_speed + extend_future + CV.KPH_TO_MS / 2)
+    except Exception:
+      return None
+
+  def acc_hysteresis(self, new_target):
+    if self._target_smooth is None:
+      self._target_smooth = new_target
+    else:
+      self._target_smooth = 0.2 * new_target + 0.8 * self._target_smooth
+    smoothed = self._target_smooth
+    if smoothed > self.last_target + 0.25 * CV.MPH_TO_MS:
+      self.last_target = smoothed
+    elif smoothed < self.last_target - 0.75 * CV.MPH_TO_MS:
+      self.last_target = smoothed
+
+    return self.last_target
 
   def _track_set_buttons(self, CS):
-    """A short tap finishes on the next multiple of 5 mph. 31 goes to 35."""
-    self._sp5_checks = getattr(self, "_sp5_checks", 0) + 1
-    if self._sp5_checks % 20 == 1:
-      try:
-        from openpilot.common.params import Params
-        if not hasattr(self, "_curve_params"):
-          self._curve_params = Params()
-        self._sp5_on = self._curve_params.get_bool("ShortPress5mph")
-      except Exception:
-        self._sp5_on = False
-    up = bool(getattr(CS, "acc_set_up", False))
-    down = bool(getattr(CS, "acc_set_down", False))
-    held = up or down
-    was = self._prev_up or self._prev_down
-    if held and not was:
-      self._press_start = self.frame
-      self._press_down = down and not up
-      self._snap_mph = None
-    elif held and (self.frame - self._press_start) * DT_CTRL >= JVE_SHORT_PRESS:
-      # A real hold is the Jeep's own long press. Do not add taps on top.
-      self._snap_mph = None
-    elif was and not held:
-      dur = (self.frame - self._press_start) * DT_CTRL
-      if self._sp5_on and dur < JVE_SHORT_PRESS and CS.out.cruiseState.enabled:
-        mph = int(round(float(CS.out.cruiseState.speed) * JVE_MPH))
-        if self._press_down:
-          target = (mph // 5) * 5
-          if target == mph:
-            target -= 5
-        else:
-          target = ((mph // 5) + 1) * 5
-        if 5 <= target <= 90 and target != mph:
-          self._snap_mph = target
-          self._snap_next = self.frame + int(0.45 / DT_CTRL)
-          self._snap_until = self.frame + int(3.0 / DT_CTRL)
-    self._prev_up = up
-    self._prev_down = down
+    """Remember a finger on the set buttons so ACC speed tracking does not fight it."""
+    self._prev_up = bool(getattr(CS, "acc_set_up", False))
+    self._prev_down = bool(getattr(CS, "acc_set_down", False))
+
+  def _steer_switch(self, CS):
+    """Dash LKAS button toggles comma steering and ACC, and is remembered."""
+    try:
+      pressed = bool(getattr(CS, "lkas_button", False))
+      if pressed and not self._lkas_button_prev:
+        self._lkas_disabled = not self._lkas_disabled
+        self._params.put_bool("LkasDisabled", self._lkas_disabled)
+        self.auto_enable_acc = self._acc_on_start and not self._lkas_disabled
+        if self.auto_enable_acc:
+          self._acc_on_until = self.frame + JVE_ACC_ON_FRAMES
+      self._lkas_button_prev = pressed
+    except Exception:
+      pass
 
   def update(self, CC, CS, now_nanos):
     can_sends = []
     self._track_set_buttons(CS)
+    self._steer_switch(CS)
 
     relax = self._relax_wheel(CS)
     # latActive is what actually carries the path torque. The control bit alone
     # only makes this EPS stiff, which is the heavy wheel that does not follow.
-    lat = bool(CC.latActive) and self._calibration_done() and not relax
+    lat = bool(CC.latActive) and self._calibration_done() and not relax and not self._lkas_disabled
+    # No white panda: drop lat under 39 so the EPS does not fault. Stock behavior.
+    if not self._has_white_panda() and CS.out.vEgo < self.CP.minSteerSpeed:
+      lat = False
     # Pacifica under 39: keep the white panda lying so always-on steers
     # without a set speed. Same idea as the Jeep, which has no 39 block.
-    wp_active = lat or (self._pacifica_under_39(CS) and self._has_white_panda() and self._calibration_done() and not relax)
+    wp_active = lat or (not self._lkas_disabled and self._pacifica_under_39(CS) and self._has_white_panda() and self._calibration_done() and not relax)
 
     # cruise buttons. Not gated on calibration, so ACC still comes on at start.
-    if (self.frame - self.last_button_frame) * DT_CTRL > 0.05:
+    if CS.button_counter != self.last_button_counter:
+      self.last_button_counter = CS.button_counter
       das_bus = 2 if self.CP.carFingerprint in RAM_CARS else 0
 
-      if CC.cruiseControl.cancel:
-        self.last_button_frame = self.frame
+      if self._lkas_disabled and (CS.out.cruiseState.available or CS.out.cruiseState.enabled):
+        self._acc_burst = 0
         can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, cancel=True))
 
-      elif CC.cruiseControl.resume and (CS.out.standstill or getattr(CS, "brake_hold", False) or getattr(CS, "_hold_release", False)):
-        self.last_button_frame = self.frame
+      elif CC.cruiseControl.cancel:
+        self._acc_burst = 0
+        can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, cancel=True))
+
+      elif (not self._lkas_disabled and CC.cruiseControl.resume
+            and (CS.out.standstill or getattr(CS, "brake_hold", False) or getattr(CS, "_hold_release", False))):
         can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, resume=True))
 
-      elif self.auto_enable_acc and self.frame < JVE_ACC_ON_FRAMES and not CS.out.cruiseState.available:
-        self.last_button_frame = self.frame
+      elif self.auto_enable_acc and not self._lkas_disabled and self.frame < self._acc_on_until and not CS.out.cruiseState.available:
         can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, acc_on=True))
       elif CS.out.cruiseState.available:
         self.auto_enable_acc = False
         try:
-          self._read_curve()
-          user_busy = self._prev_up or self._prev_down
-          burst = getattr(self, "_curve_burst", 0)
-          tap_ready = (self.frame - self._curve_tap_frame) * DT_CTRL >= JVE_CURVE_TAP_GAP
-          snap = getattr(self, "_snap_mph", None)
-          if snap is not None and (user_busy or self.frame > getattr(self, "_snap_until", 0)):
-            self._snap_mph = None
-            snap = None
+          self.read_target_params()
+          user_busy = self._prev_up or self._prev_down or bool(getattr(CS, "acc_resume", False))
+          burst = getattr(self, "_acc_burst", 0)
           if burst > 0:
-            self._curve_burst = burst - 1
-            self.last_button_frame = self.frame
+            self._acc_burst = burst - 1
             can_sends.append(chryslercan.create_cruise_buttons(
               self.packer, CS.button_counter + 1, das_bus,
-              decel=self._curve_burst_down, accel=not self._curve_burst_down))
-          elif snap is not None and not user_busy and self.frame >= getattr(self, "_snap_next", 0):
-            mph = int(round(float(CS.out.cruiseState.speed) * JVE_MPH))
-            if mph == snap or not CS.out.cruiseState.enabled:
-              self._snap_mph = None
+              decel=self._acc_burst_down, accel=not self._acc_burst_down))
+          elif (not user_busy and CC.enabled
+                and CS.out.cruiseState.enabled and CS.out.vEgo > JVE_ACC_MIN_SPEED):
+            car_set = float(CS.out.cruiseState.speed)
+            comma_set = float(CC.hudControl.setSpeed)
+            min_car_set = CS.out.vEgo - JVE_ACC_MAX_DROP
+            # Never exceed comma's set speed (ignore unset/zero sentinel values).
+            if 0.0 < comma_set < 65.0:
+              if not self._is_metric:
+                comma_set = round(comma_set * CV.MS_TO_MPH) * CV.MPH_TO_MS
+              ceiling = comma_set
             else:
-              down = mph > snap
-              self._curve_burst = 2
-              self._curve_burst_down = down
-              self._curve_tap_frame = self.frame
-              self._snap_next = self.frame + int(JVE_CURVE_TAP_GAP / DT_CTRL)
-              self.last_button_frame = self.frame
-              can_sends.append(chryslercan.create_cruise_buttons(
-                self.packer, CS.button_counter + 1, das_bus, decel=down, accel=not down))
-          elif (self._curve_on and snap is None and not user_busy and tap_ready
-                and CS.out.cruiseState.enabled and CS.out.vEgo > JVE_CURVE_MIN_SPEED):
-            set_speed = float(CS.out.cruiseState.speed)
-            target = self._curve_target
-            # Never ask for more than 8 mph under current speed. The Jeep
-            # will not brake hard just because the set speed is far below.
+              ceiling = None
+            # Cap ACC set speed based on current speed + driving personality offset.
+            personality_cap = JVE_ACC_PERSONALITY_CAP.get(self._personality)
+            if personality_cap is not None:
+              cap = CS.out.vEgo + personality_cap
+              ceiling = cap if ceiling is None else min(ceiling, cap)
+            target = self._model_target_speed()
             if target is not None:
-              target = max(target, CS.out.vEgo - JVE_CURVE_MAX_DROP)
+              target = max(target, min_car_set)
+            elif ceiling is not None:
+              self.last_target = ceiling
+            if ceiling is not None:
+              target = ceiling if target is None else min(target, ceiling)
             down = None
-            if target is not None and target < set_speed - 0.4:
-              if self._user_set is None or set_speed > self._user_set:
-                self._user_set = set_speed
-              down = True
-            elif self._user_set is not None and set_speed < self._user_set - 0.4 and (target is None or target >= set_speed):
-              down = False
-            elif self._user_set is not None and abs(set_speed - self._user_set) < 0.5:
-              self._user_set = None
-            if down is not None:
-              # Three frames is a tap (1 mph). A longer hold is the stock 5 mph step.
-              self._curve_burst = 2
-              self._curve_burst_down = down
-              self._curve_tap_frame = self.frame
-              self.last_button_frame = self.frame
+            if target is not None:
+              if target < car_set - JVE_SPEED_TOL:
+                down = True
+              elif target > car_set + JVE_SPEED_TOL:
+                down = False
+            elapsed = (self.frame - self._acc_tap_frame) * DT_CTRL
+            fast_decel = down is True and target is not None and (car_set - target) > JVE_ACC_FAST_DECEL_ERR
+            tap_gap = JVE_ACC_FAST_DECEL_GAP if fast_decel else JVE_ACC_TAP_GAP
+            if down is not None and elapsed >= tap_gap:
+              # Six 50 Hz frames (~120 ms) is a 1 mph tap. A longer hold is the stock 5 mph step.
+              self._acc_burst = 5
+              self._acc_burst_down = down
+              self._acc_tap_frame = self.frame
               can_sends.append(chryslercan.create_cruise_buttons(
                 self.packer, CS.button_counter + 1, das_bus, decel=down, accel=not down))
+          else:
+            self.last_target = float(CS.out.cruiseState.speed)
+            self._target_smooth = None
         except Exception:
           pass
 
@@ -302,6 +349,14 @@ class CarController(CarControllerBase):
           lat_available, cruise_available))
         self.hud_count += 1
 
+    if self.frame % 10 == 0 and self.CP.carFingerprint not in RAM_CARS:
+      try:
+        heart = chryslercan.create_lkas_heartbit(self.packer, self._lkas_disabled, getattr(CS, "lkas_heartbit", None))
+        if heart is not None:
+          can_sends.append(heart)
+      except Exception:
+        pass
+
     # steering. Same shape as the beta: bit follows lat, torque only with the bit,
     # White Panda control bit on every frame, active bit only while steering.
     if self.CP.carFingerprint in _JEEP_RAMP and CS.out.vEgo < JVE_CITY_SPEED:
@@ -314,7 +369,14 @@ class CarController(CarControllerBase):
       self.params.STEER_DELTA_DOWN = self._steer_down
     if self.frame % self.params.STEER_STEP == 0:
       lkas_control_bit = lat
+      # Turn the bit off when not in drive so park and reverse do not fault.
+      if CS.out.gearShifter not in _DRIVE_GEARS:
+        lkas_control_bit = False
       if lkas_control_bit and not self.lkas_control_bit_prev:
+        # Pacifica EPS faults if the bit turns on while the driver is turning.
+        # Hold it off until the wheel is still.
+        if abs(CS.out.steeringTorqueEps) > 100:
+          lkas_control_bit = False
         if self.next_lkas_control_change == 0:
           self.next_lkas_control_change = self.frame + JVE_BIT_DELAY
       else:
@@ -322,13 +384,16 @@ class CarController(CarControllerBase):
           self.next_lkas_control_change = 0
       if lkas_control_bit and self.frame < self.next_lkas_control_change:
         lkas_control_bit = False
-      self.lkas_control_bit_prev = lkas_control_bit
-
       apply_torque = 0
       if lat and lkas_control_bit:
         new_torque = int(round(CC.actuators.torque * self.params.STEER_MAX))
         apply_torque = apply_meas_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorqueEps, self.params)
       self.apply_torque_last = apply_torque
+      # Older EPS (no higher min speed flag) faults if the bit ever turns off.
+      # Newer EPS is fine with it off. Only latch it for the older ones.
+      if self._older_eps and not lkas_control_bit and self.lkas_control_bit_prev:
+        lkas_control_bit = True
+      self.lkas_control_bit_prev = lkas_control_bit
 
       lkas_msg = chryslercan.create_lkas_command(self.packer, self.CP, int(apply_torque), lkas_control_bit)
       # White Panda bits only when one is connected. A Pacifica faults without it.
@@ -371,11 +436,8 @@ class CarController(CarControllerBase):
   def _brake_hold_enabled(self):
     if self.CP.carFingerprint not in _BRAKE_HOLD_CARS:
       return False
-    if self._bh_params is None or self.frame % 50 == 0:
-      from openpilot.common.params import Params
-      if self._bh_params is None:
-        self._bh_params = Params()
-      self._brake_hold_on = self._bh_params.get_bool("BrakeHold")
+    if self._brake_hold_on is None or self.frame % 50 == 0:
+      self._brake_hold_on = self._params.get_bool("BrakeHold")
     return self._brake_hold_on
 
   def _brake_hold(self, CC, CS, can_sends):

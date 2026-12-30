@@ -35,6 +35,7 @@ class VCruiseHelper:
     self.v_cruise_kph_last = 0
     self.button_timers = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0}
     self.button_change_states = {btn: {"standstill": False, "enabled": False} for btn in self.button_timers}
+    self.last_button_pressed = None
 
   @property
   def v_cruise_initialized(self):
@@ -98,8 +99,8 @@ class VCruiseHelper:
     if not self.button_change_states[button_type]["enabled"]:
       return
 
-    v_cruise_delta = v_cruise_delta * (5 if long_press else 1)
-    if long_press and self.v_cruise_kph % v_cruise_delta != 0:  # partial interval
+    v_cruise_delta = v_cruise_delta * (1 if long_press else 5)
+    if not long_press and self.v_cruise_kph % v_cruise_delta != 0:  # partial interval
       self.v_cruise_kph = CRUISE_NEAREST_FUNC[button_type](self.v_cruise_kph / v_cruise_delta) * v_cruise_delta
     else:
       self.v_cruise_kph += v_cruise_delta * CRUISE_INTERVAL_SIGN[button_type]
@@ -117,6 +118,8 @@ class VCruiseHelper:
         self.button_timers[k] += 1
 
     for b in CS.buttonEvents:
+      if b.pressed:
+        self.last_button_pressed = b.type.raw
       if b.type.raw in self.button_timers:
         # Start/end timer and store current state on change of button pressed
         self.button_timers[b.type.raw] = 1 if b.pressed else 0
@@ -127,7 +130,15 @@ class VCruiseHelper:
     if self.CP.pcmCruise:
       return
 
-    if any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and self.v_cruise_initialized:
+    if self.CP.brand == "chrysler":
+      resume = self.last_button_pressed == ButtonType.resumeCruise or any(b.type == ButtonType.resumeCruise for b in CS.buttonEvents)
+      if resume and self.v_cruise_initialized:
+        self.v_cruise_kph = self.v_cruise_kph_last
+      elif CS.cruiseState.speed > 0:
+        self.v_cruise_kph = int(round(np.clip(CS.cruiseState.speed * CV.MS_TO_KPH, V_CRUISE_MIN, V_CRUISE_MAX)))
+      else:
+        self.v_cruise_kph = int(round(np.clip(max(CS.vEgo * CV.MS_TO_KPH, initial_speed), V_CRUISE_INITIAL, V_CRUISE_MAX)))
+    elif any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and self.v_cruise_initialized:
       self.v_cruise_kph = self.v_cruise_kph_last
     else:
       self.v_cruise_kph = int(round(np.clip(max(CS.vEgo * CV.MS_TO_KPH, initial_speed), V_CRUISE_INITIAL, V_CRUISE_MAX)))

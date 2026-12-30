@@ -11,6 +11,7 @@
 #define CHRYSLER_ECM_5            0x22F  // Throttle position sensor
 #define CHRYSLER_DAS_3            0x1F4  // ACC engagement states from DASM
 #define CHRYSLER_DAS_6            0x2A6  // LKAS HUD and auto headlight control from DASM
+#define CHRYSLER_LKAS_HEARTBIT    0x2D9  // camera LKAS heartbeat, replaced not duplicated
 #define CHRYSLER_LKAS_COMMAND     0x292  // LKAS controls from DASM
 #define CHRYSLER_CRUISE_BUTTONS   0x23B  // Cruise control buttons
 
@@ -229,6 +230,7 @@ static safety_config chrysler_init(uint16_t param) {
     {CHRYSLER_CRUISE_BUTTONS, 0, 3, .check_relay = false},
     {CHRYSLER_LKAS_COMMAND, 0, 6, .check_relay = true},
     {CHRYSLER_DAS_6, 0, 8, .check_relay = true},
+    {CHRYSLER_LKAS_HEARTBIT, 0, 5, .check_relay = true},
     {CHRYSLER_DAS_3, 0, 8, .check_relay = false},
   };
 

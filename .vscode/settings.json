@@ -17,5 +17,6 @@
     "**/.git",
     "**/.venv",
     "**/__pycache__",
-  ]
+  ],
+  "python-envs.defaultEnvManager": "ms-python.python:system"
 }

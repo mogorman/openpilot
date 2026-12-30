@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from openpilot.selfdrive.locationd.calibrationd import HEIGHT_INIT
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
+from openpilot.common.swaglog import cloudlog
 from openpilot.system.ui.widgets import Widget
 
 CLIP_MARGIN = 500
@@ -219,12 +220,12 @@ class ModelRenderer(Widget):
       lead = False
       try:
         rs = ui_state.sm['radarState']
-        if rs and rs.leadOne.status and float(rs.leadOne.dRel) < 50.0:
+        if rs and rs.leadOne.present and float(rs.leadOne.dRel) < 50.0:
           lead = True
       except Exception:
         pass
 
-      # Model far point
+      # Model far point (SunnyPilot-style: path ahead means the light is green)
       model_far = False
       try:
         model = ui_state.sm['modelV2']
@@ -235,11 +236,17 @@ class ModelRenderer(Widget):
 
       if stopped and not gas and not lead and model_far:
         self._green_count += 1
-        if self._green_count >= 2 and self._chime_armed:
+        # Need a few consecutive frames so a one-frame model blip does not chime
+        if self._green_count > 2 and self._chime_armed:
           self._chime_armed = False
           raw = self._chime_params.get("PathChimeTick")
-          tick = int(raw) if raw not in (None, b"", "") else 0
-          self._chime_params.put("PathChimeTick", str(tick + 1))
+          try:
+            tick = int(raw) if raw not in (None, b"", "") else 0
+          except Exception:
+            tick = 0
+          # PathChimeTick is an INT param — put an int, not a string
+          self._chime_params.put("PathChimeTick", tick + 1)
+          cloudlog.info("green light chime: UI wrote tick %s", tick + 1)
       else:
         self._green_count = 0
         if not stopped:

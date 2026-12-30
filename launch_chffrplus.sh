@@ -89,6 +89,8 @@ jve_apply_overlay() {
   jve_copy_if_diff "$src/opendbc/car/chrysler/interface.py" "$DIR/opendbc_repo/opendbc/car/chrysler/interface.py"
   jve_copy_if_diff "$src/opendbc/safety/declarations.h" "$DIR/opendbc_repo/opendbc/safety/declarations.h"
   jve_copy_if_diff "$src/opendbc/safety/safety.h" "$DIR/opendbc_repo/opendbc/safety/safety.h"
+  jve_copy_if_diff "$src/opendbc/dbc/generator/chrysler/chrysler_pacifica_2017_hybrid.dbc" "$DIR/opendbc_repo/opendbc/dbc/generator/chrysler/chrysler_pacifica_2017_hybrid.dbc"
+  jve_copy_if_diff "$src/opendbc/dbc/chrysler_pacifica_2017_hybrid_generated.dbc" "$DIR/opendbc_repo/opendbc/dbc/chrysler_pacifica_2017_hybrid_generated.dbc"
 }
 
 function launch {

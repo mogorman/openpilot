@@ -2,13 +2,20 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.list_view import button_item, toggle_item
+from openpilot.system.ui.widgets.list_view import ItemAction, ListItem, button_item, toggle_item
 from openpilot.selfdrive.navigation.county import county_button, county_detail, start_county_download
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr, tr_noop
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import DialogResult
+from openpilot.system.ui.widgets.button import BUTTON_BACKGROUND_COLORS, BUTTON_PRESSED_BACKGROUND_COLORS, BUTTON_TEXT_COLOR, ButtonStyle
+import raylib_nb as rl
+
+STREET_SIZE_MIN = 30
+STREET_SIZE_MAX = 78
+STREET_SIZE_STEP = 4
 
 # Description constants
 DESCRIPTIONS = {
@@ -27,6 +34,42 @@ DESCRIPTIONS = {
     "Changing this setting will restart openpilot if the car is powered on."
   ),
 }
+
+
+class _StreetSizeButtons(ItemAction):
+  """Minus and plus for the street name text. Neither button stays selected."""
+
+  def __init__(self, on_minus, on_plus):
+    super().__init__(width=280, enabled=True)
+    self._on_minus = on_minus
+    self._on_plus = on_plus
+    self._font = gui_app.font(FontWeight.MEDIUM)
+
+  def _render(self, rect):
+    gap = 20
+    width = (rect.width - gap) / 2
+    top = rect.y + (rect.height - 100) / 2
+    self._minus = rl.Rectangle(rect.x, top, width, 100)
+    self._plus = rl.Rectangle(rect.x + width + gap, top, width, 100)
+    mouse = rl.get_mouse_position()
+    for box, label in ((self._minus, "-"), (self._plus, "+")):
+      pressed = self.is_pressed and rl.check_collision_point_rec(rl.Vector2(mouse.x, mouse.y), box)
+      color = BUTTON_PRESSED_BACKGROUND_COLORS[ButtonStyle.PILL] if pressed else BUTTON_BACKGROUND_COLORS[ButtonStyle.PILL]
+      rl.draw_rectangle_rounded(box, 1.0, 20, color)
+      text_size = measure_text_cached(self._font, label, 48)
+      rl.draw_text_ex(
+        self._font, label,
+        rl.Vector2(box.x + (box.width - text_size.x) / 2, box.y + (box.height - text_size.y) / 2),
+        48, 0, BUTTON_TEXT_COLOR[ButtonStyle.PILL],
+      )
+    return False
+
+  def _handle_mouse_release(self, mouse_pos):
+    point = rl.Vector2(mouse_pos.x, mouse_pos.y)
+    if rl.check_collision_point_rec(point, getattr(self, "_minus", rl.Rectangle(0, 0, 0, 0))):
+      self._on_minus()
+    elif rl.check_collision_point_rec(point, getattr(self, "_plus", rl.Rectangle(0, 0, 0, 0))):
+      self._on_plus()
 
 
 class DeveloperLayout(Widget):
@@ -109,23 +152,28 @@ class DeveloperLayout(Widget):
       initial_state=self._params.get_bool("ReverseCamera"),
       callback=self._on_reverse_camera,
     )
+    self._speed_limit_toggle = toggle_item(
+      lambda: tr("Speed limit"),
+      description=lambda: tr("Shows the posted limit at the top right. Off hides it. Nothing shows until the streets are downloaded."),
+      initial_state=self._params.get_bool("SpeedLimit"),
+      callback=self._on_speed_limit,
+    )
     self._street_names_toggle = toggle_item(
       lambda: tr("Street names"),
       description=lambda: tr("Shows the road name at the bottom of the driving screen. Off hides it."),
       initial_state=self._params.get_bool("StreetNames"),
       callback=self._on_street_names,
     )
-    self._curve_slow_toggle = toggle_item(
-      lambda: tr("Slow in curves"),
-      description=lambda: tr("Lowers the ACC set speed for a curve about 6 seconds ahead, then raises it again. Never more than 8 mph under your current speed. Pacifica and Jeep."),
-      initial_state=self._params.get_bool("CurveSlow"),
-      callback=self._on_curve_slow,
+    self._street_size_item = ListItem(
+      title=lambda: tr("Street name size") + f"   {self._street_size()}",
+      description=lambda: tr("Minus makes the street name and Coming up text smaller. Plus makes them larger."),
+      action_item=_StreetSizeButtons(self._street_size_down, self._street_size_up),
     )
-    self._short_press_toggle = toggle_item(
-      lambda: tr("Short press 5 mph"),
-      description=lambda: tr("A quick tap moves the ACC speed onto the next 5 mph, like 31 to 35. Off keeps a tap at 1 mph. Holding the button is the Jeep's own step."),
-      initial_state=self._params.get_bool("ShortPress5mph"),
-      callback=self._on_short_press,
+    self._acc_on_start_toggle = toggle_item(
+      lambda: tr("ACC on at start"),
+      description=lambda: tr("Presses the ACC button at start until ACC is ready. Off leaves the truck alone."),
+      initial_state=self._params.get_bool("AccOnStart"),
+      callback=self._on_acc_on_start,
     )
     self._county_button = button_item(
       lambda: tr("Download this county street name data"),
@@ -146,9 +194,10 @@ class DeveloperLayout(Widget):
       self._brake_hold_toggle,
       self._path_chime_toggle,
       self._reverse_camera_toggle,
+      self._acc_on_start_toggle,
+      self._speed_limit_toggle,
       self._street_names_toggle,
-      self._curve_slow_toggle,
-      self._short_press_toggle,
+      self._street_size_item,
       self._county_button,
     ], line_separator=True, spacing=0)
 
@@ -201,9 +250,9 @@ class DeveloperLayout(Widget):
       ("BrakeHold", self._brake_hold_toggle),
       ("PathChime", self._path_chime_toggle),
       ("ReverseCamera", self._reverse_camera_toggle),
+      ("AccOnStart", self._acc_on_start_toggle),
+      ("SpeedLimit", self._speed_limit_toggle),
       ("StreetNames", self._street_names_toggle),
-      ("CurveSlow", self._curve_slow_toggle),
-      ("ShortPress5mph", self._short_press_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
 
@@ -221,14 +270,27 @@ class DeveloperLayout(Widget):
   def _on_reverse_camera(self, state: bool):
     self._params.put_bool("ReverseCamera", state, block=True)
 
+  def _on_speed_limit(self, state: bool):
+    self._params.put_bool("SpeedLimit", state, block=True)
+
   def _on_street_names(self, state: bool):
     self._params.put_bool("StreetNames", state, block=True)
 
-  def _on_curve_slow(self, state: bool):
-    self._params.put_bool("CurveSlow", state, block=True)
+  def _street_size(self) -> int:
+    try:
+      size = int(self._params.get("StreetNameSize", return_default=True))
+    except (TypeError, ValueError):
+      size = 42
+    return min(STREET_SIZE_MAX, max(STREET_SIZE_MIN, size))
 
-  def _on_short_press(self, state: bool):
-    self._params.put_bool("ShortPress5mph", state, block=True)
+  def _street_size_down(self):
+    self._params.put("StreetNameSize", max(STREET_SIZE_MIN, self._street_size() - STREET_SIZE_STEP), block=True)
+
+  def _street_size_up(self):
+    self._params.put("StreetNameSize", min(STREET_SIZE_MAX, self._street_size() + STREET_SIZE_STEP), block=True)
+
+  def _on_acc_on_start(self, state: bool):
+    self._params.put_bool("AccOnStart", state, block=True)
 
   def _on_county(self):
     start_county_download()

@@ -73,6 +73,8 @@ class Controls:
       self.LaC = LatControlPID(self.CP, self.CI, DT_CTRL)
     elif self.CP.lateralTuning.which() == 'torque':
       self.LaC = LatControlTorque(self.CP, self.CI, DT_CTRL)
+    self._lkas_disabled = False
+    self._lkas_checks = 0
 
   def update(self):
     self.sm.update(15)
@@ -81,35 +83,6 @@ class Controls:
     if self.sm.updated["deviceMotion"]:
       device_motion = Pose.from_device_motion(self.sm['deviceMotion'])
       self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_motion)
-
-  def _maybe_curve_target(self, model):
-    """6-second curve speed for the Chrysler set-speed nudge."""
-    try:
-      self._curve_checks = getattr(self, "_curve_checks", 0) + 1
-      if self._curve_checks % 20 == 1:
-        from openpilot.common.params import Params
-        if not hasattr(self, "_curve_params"):
-          self._curve_params = Params()
-        self._curve_on = self._curve_params.get_bool("CurveSlow")
-      if not getattr(self, "_curve_on", False):
-        return
-      target = None
-      for tm, yaw in zip(model.position.t, model.orientationRate.z):
-        if tm > 6.0:
-          break
-        if abs(yaw) < 0.02:
-          continue
-        v_lim = 2.5 / abs(yaw) - 0.67
-        if target is None or v_lim < target:
-          target = max(0.0, v_lim)
-      if target is None:
-        return
-      last = getattr(self, "_curve_last", None)
-      if last is None or abs(target - last) > 0.4:
-        self._curve_params.put("CurveTarget", f"{target:.2f}")
-        self._curve_last = target
-    except Exception:
-      pass
 
   def state_control(self):
     CS = self.sm['carState']
@@ -132,8 +105,6 @@ class Controls:
 
     long_plan = self.sm['longitudinalPlan']
     model_v2 = self.sm['modelV2']
-
-    self._maybe_curve_target(model_v2)
 
     CC = car.CarControl.new_message()
     CC.enabled = self.sm['selfdriveState'].enabled
@@ -160,7 +131,14 @@ class Controls:
       and not standstill
     )
     steer_blocked = CS.steerFaultPermanent or (CS.steerFaultTemporary and not hold_lat)
+    self._lkas_checks += 1
+    if self._lkas_checks % 20 == 1:
+      try:
+        self._lkas_disabled = bool(self.params.get_bool("LkasDisabled"))
+      except Exception:
+        self._lkas_disabled = False
     CC.latActive = (self.sm['selfdriveState'].active or acc_on or pacifica_always) and not steer_blocked and \
+                   not self._lkas_disabled and \
                    (not standstill or self.CP.steerAtStandstill)
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and self.CP.openpilotLongitudinalControl
 
@@ -225,7 +203,7 @@ class Controls:
     # A Chrysler brake press drops stock ACC. The panda then discards the LKAS
     # torque frame, so the icon stays green and the wheel goes light. Do not
     # send that cancel while lateral is still being held.
-    if self.CP.brand == "chrysler" and (bool(CS.brakePressed) or CC.latActive):
+    if self.CP.brand == "chrysler" and (bool(CS.brakePressed) or CC.latActive or CC.enabled):
       CC.cruiseControl.cancel = False
     else:
       CC.cruiseControl.cancel = CS.cruiseState.enabled and (not CC.enabled or not self.CP.pcmCruise)

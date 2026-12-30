@@ -26,6 +26,10 @@ class CarState(CarStateBase):
     self.distance_button = 0
     self.acc_set_up = False
     self.acc_set_down = False
+    self.acc_resume = False
+    self.acc_cancel = False
+    self.lkas_button = False
+    self.lkas_heartbit = None
     self.brake_hold = False
     self.das_3 = {}
     self.acc_accelerating = False
@@ -47,6 +51,10 @@ class CarState(CarStateBase):
     ret = structs.CarState()
 
     prev_distance_button = self.distance_button
+    prev_acc_set_up = self.acc_set_up
+    prev_acc_set_down = self.acc_set_down
+    prev_acc_resume = self.acc_resume
+    prev_acc_cancel = self.acc_cancel
     self.distance_button = cp.vl["CRUISE_BUTTONS"]["ACC_Distance_Dec"]
 
     # lock info
@@ -63,11 +71,10 @@ class CarState(CarStateBase):
     ret.gasPressed = cp.vl["ECM_5"]["Accelerator_Position"] > 1e-5
 
     # car speed
+    ret.vEgoRaw = cp.vl["ESP_8"]["Vehicle_Speed"] * CV.KPH_TO_MS
     if self.CP.carFingerprint in RAM_CARS:
-      ret.vEgoRaw = cp.vl["ESP_8"]["Vehicle_Speed"] * CV.KPH_TO_MS
       ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(cp.vl["Transmission_Status"]["Gear_State"], None))
     else:
-      ret.vEgoRaw = (cp.vl["SPEED_1"]["SPEED_LEFT"] + cp.vl["SPEED_1"]["SPEED_RIGHT"]) / 2.
       ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(cp.vl["GEAR"]["PRNDL"], None))
     ret.vEgo, ret.aEgo = self.update_speed_kf(ret.vEgoRaw)
     ret.standstill = not ret.vEgoRaw > 0.001
@@ -191,11 +198,33 @@ class CarState(CarStateBase):
     try:
       self.acc_set_up = cp.vl["CRUISE_BUTTONS"]["ACC_Accel"] == 1
       self.acc_set_down = cp.vl["CRUISE_BUTTONS"]["ACC_Decel"] == 1
+      self.acc_resume = cp.vl["CRUISE_BUTTONS"]["ACC_Resume"] == 1
     except Exception:
       self.acc_set_up = False
       self.acc_set_down = False
+      self.acc_resume = False
+    # Dash LKAS button. The heartbeat is the camera's copy on bus 2.
+    self.lkas_button = False
+    self.lkas_heartbit = None
+    if self.CP.carFingerprint not in RAM_CARS:
+      try:
+        self.lkas_button = cp.vl["TRACTION_BUTTON"]["TOGGLE_LKAS"] == 1
+      except Exception:
+        self.lkas_button = False
+      try:
+        heart = cp_cam.vl["LKAS_HEARTBIT"]
+        if "LKAS_DISABLED" in heart:
+          self.lkas_heartbit = dict(heart)
+      except Exception:
+        self.lkas_heartbit = None
 
-    ret.buttonEvents = create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
+    ret.buttonEvents = [
+      *create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise}),
+      *create_button_events(int(self.acc_set_up), int(prev_acc_set_up), {1: ButtonType.accelCruise}),
+      *create_button_events(int(self.acc_set_down), int(prev_acc_set_down), {1: ButtonType.decelCruise}),
+      *create_button_events(int(self.acc_resume), int(prev_acc_resume), {1: ButtonType.resumeCruise}),
+      *create_button_events(int(self.acc_cancel), int(prev_acc_cancel), {1: ButtonType.cancel}),
+    ]
 
     return ret
 

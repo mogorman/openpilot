@@ -2,7 +2,7 @@ import raylib_nb as rl
 from dataclasses import dataclass
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.selfdrive.navigation.road_name import road_name, start_road_names
+from openpilot.selfdrive.navigation.road_name import next_road, road_limit, road_name, road_text_size, start_road_names
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -88,11 +88,6 @@ class HudRenderer(Widget):
     v_ego = v_ego_cluster if self.v_ego_cluster_seen else car_state.vEgo
     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
     self.speed = max(0.0, v_ego * speed_conversion)
-    # Display only. Wheels at 33 were 35 on the dash, so scale it.
-    # A flat +2 only matches around 33 and reads 2 mph while stopped.
-    fp = str(ui_state.CP.carFingerprint) if ui_state.CP is not None else ""
-    if ("JEEP" in fp or "PACIFICA" in fp) and self.speed > 0.5:
-      self.speed *= 35.0 / 33.0
 
   def _render(self, rect: rl.Rectangle) -> None:
     """Render HUD elements to the screen."""
@@ -109,6 +104,7 @@ class HudRenderer(Widget):
     if self.is_cruise_available:
       self._draw_set_speed(rect)
 
+    self._draw_speed_limit(rect)
     self._draw_current_speed(rect)
     self._draw_road_name(rect)
 
@@ -116,10 +112,43 @@ class HudRenderer(Widget):
     name = road_name()
     if not name:
       return
-    size = 42
+    upcoming = next_road()
+    if upcoming == name:
+      upcoming = ""
+    size = road_text_size()
     text_size = measure_text_cached(self._font_medium, name, size)
-    pos = rl.Vector2(rect.x + (rect.width - text_size.x) / 2, rect.y + rect.height - 70)
-    rl.draw_text_ex(self._font_medium, name, pos, size, 0, COLORS.WHITE_TRANSLUCENT)
+    name_y = rect.y + rect.height - (70 + (size + 12 if upcoming else 0))
+    rl.draw_text_ex(self._font_medium, name, rl.Vector2(rect.x + (rect.width - text_size.x) / 2, name_y), size, 0, COLORS.WHITE_TRANSLUCENT)
+    if not upcoming:
+      return
+    label = "Coming up  " + upcoming
+    label_size = measure_text_cached(self._font_medium, label, size)
+    rl.draw_text_ex(
+      self._font_medium, label,
+      rl.Vector2(rect.x + (rect.width - label_size.x) / 2, rect.y + rect.height - 70),
+      size, 0, COLORS.WHITE_TRANSLUCENT,
+    )
+
+  def _draw_speed_limit(self, rect: rl.Rectangle) -> None:
+    """Posted limit at the top right. Hidden when the saved streets have no speed."""
+    limit = road_limit()
+    if limit <= 0:
+      return
+    if ui_state.is_metric:
+      limit = int(round(limit / KM_TO_MILE))
+    width = UI_CONFIG.set_speed_width_imperial
+    height = UI_CONFIG.set_speed_height
+    x = rect.x + rect.width - width - 60
+    y = rect.y + 45
+    sign = rl.Rectangle(x, y, width, height)
+    rl.draw_rectangle_rounded(sign, 0.35, 10, COLORS.BLACK_TRANSLUCENT)
+    rl.draw_rectangle_rounded_lines_ex(sign, 0.35, 10, 6, COLORS.BORDER_TRANSLUCENT)
+    for index, word in enumerate(("SPEED", "LIMIT")):
+      word_width = measure_text_cached(self._font_bold, word, 28).x
+      rl.draw_text_ex(self._font_bold, word, rl.Vector2(x + (width - word_width) / 2, y + 22 + index * 34), 28, 0, COLORS.WHITE)
+    number = str(int(limit))
+    number_width = measure_text_cached(self._font_bold, number, 78).x
+    rl.draw_text_ex(self._font_bold, number, rl.Vector2(x + (width - number_width) / 2, y + 100), 78, 0, COLORS.WHITE)
 
   def _draw_set_speed(self, rect: rl.Rectangle) -> None:
     """Draw the MAX speed indicator box."""

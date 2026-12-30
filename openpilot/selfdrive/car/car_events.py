@@ -98,7 +98,9 @@ class CarEvents:
 
     CI = interfaces[self.CP.carFingerprint]
     # TODO: cleanup the honda-specific logic
-    pcm_enable = self.CP.pcmCruise and self.CP.brand != 'honda'
+    # Chrysler runs stock ACC alongside pcmCruise=False (separate comma set speed),
+    # so tie engage/disengage directly to the PCM's ACC_ACTIVE state.
+    pcm_enable = (self.CP.pcmCruise or self.CP.brand == 'chrysler') and self.CP.brand != 'honda'
     # TODO: on some hyundai cars, the cancel button is also the pause/resume button,
     # so only use it for cancel when running openpilot longitudinal
     allow_button_cancel = self.CP.brand != 'hyundai'

@@ -31,6 +31,11 @@ class CarInterface(CarInterfaceBase):
 
     # radar parsing needs some work, see https://github.com/commaai/openpilot/issues/26842
     ret.radarUnavailable = True # Bus.radar not in DBC[candidate][Bus.radar]
+    if candidate not in CUSW_CARS:
+      # Separate comma's set speed from the car's PCM set speed so CarController
+      # can adjust stock ACC to track the model's target speed.
+      ret.openpilotLongitudinalControl = True
+      ret.pcmCruise = False
     ret.steerActuatorDelay = 0.1
     ret.steerLimitTimer = 0.4
 
@@ -91,18 +96,6 @@ class CarInterface(CarInterfaceBase):
       # TODO: Durango 2020 may be able to steer to zero once above 38 kph
       ret.minSteerSpeed = 17.5  # m/s 17 on the way up, 13 on the way down once engaged.
 
-    # Factory is about 39 mph. A White Panda on the steering bus is the only
-    # thing that removes it. No panda stays factory, same as a Ram.
-    factory_39 = candidate in (
-      CAR.JEEP_GRAND_CHEROKEE,
-      CAR.JEEP_GRAND_CHEROKEE_2019,
-      CAR.CHRYSLER_PACIFICA_2018,
-      CAR.CHRYSLER_PACIFICA_2018_HYBRID,
-      CAR.CHRYSLER_PACIFICA_2019_HYBRID,
-      CAR.CHRYSLER_PACIFICA_2020,
-    )
-    if factory_39:
-      ret.minSteerSpeed = 17.5
     if (0x4FF in fingerprint[0]) or _jve_bool("jvePilot.settings.steer.noMinimum"):
       ret.minSteerSpeed = -0.1
     ret.centerToFront = ret.wheelbase * 0.44

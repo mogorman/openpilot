@@ -200,8 +200,10 @@ class Soundd:
       return None
     self._path_tick = tick
     if self.current_alert != AudibleAlert.none:
+      cloudlog.info("green light chime: soundd saw tick %s but another alert is playing", tick)
       return None
     self._path_hold = 12
+    cloudlog.info("green light chime: soundd playing engage for tick %s", tick)
     return AudibleAlert.engage
 
   def calculate_volume(self, weighted_db):

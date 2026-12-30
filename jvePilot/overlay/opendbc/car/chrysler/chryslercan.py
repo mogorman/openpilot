@@ -91,6 +91,15 @@ def apply_white_panda_bits(msg, lat_active):
   return addr, bytes(raw), bus
 
 
+def create_lkas_heartbit(packer, lkas_disabled, heartbit):
+  """Replace the camera heartbeat. One bit follows the dash LKAS switch."""
+  if not heartbit or "LKAS_DISABLED" not in heartbit:
+    return None
+  values = dict(heartbit)
+  values["LKAS_DISABLED"] = 1 if lkas_disabled else 0
+  return packer.make_can_msg("LKAS_HEARTBIT", 0, values)
+
+
 def create_cruise_buttons(packer, frame, bus, cancel=False, resume=False, acc_on=False, accel=False, decel=False):
   values = {
     "ACC_Cancel": cancel,
