@@ -28,15 +28,6 @@ LaneChangeDirection = log.LaneChangeDirection
 
 ACTUATOR_FIELDS = tuple(car.CarControl.Actuators.schema.fields.keys())
 
-# Pacifica EPS blocks LKAS under 39 unless a speed is set. Always-on should
-# still steer there, same as the Jeep. The white panda does the speed lie.
-_PACIFICA_ALWAYS = {
-  "CHRYSLER_PACIFICA_2018",
-  "CHRYSLER_PACIFICA_2018_HYBRID",
-  "CHRYSLER_PACIFICA_2019_HYBRID",
-  "CHRYSLER_PACIFICA_2020",
-}
-_PACIFICA_LIE_SPEED = 17.5  # m/s, 39 mph
 # Chrysler reports Drive as low. The Pacifica log was low the whole time it moved.
 _DRIVE_GEARS = (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)
 
@@ -112,25 +103,11 @@ class Controls:
 
     # Check which actuators can be enabled
     standstill = abs(CS.vEgo) <= 0.3 or CS.standstill
-    # LKAS without Set. ACC on and in Drive is enough, same as the old beta.
-    # Brake cancels ACC. On Chrysler that was dropping lateral, the cluster
-    # went white, and the dash showed Lane Departure Detected. Hold lateral
-    # through the pedal for Jeep, Pacifica, Durango, and Ram. Belt is not
-    # checked, matching the old beta. Gated on the AOLC toggle.
-    hold_lat = self.CP.brand == "chrysler" and bool(CS.brakePressed)
+    # Always-on steering only applies while the car reports ACC switched on.
+    # Being in Drive, moving, or on the brake is not enough. Gated on the AOLC toggle.
     # Chrysler reports Drive as low. Accept both so always-on matches the Jeep.
     in_drive = CS.gearShifter in _DRIVE_GEARS
-    acc_on = self._aolc_enabled and ((bool(CS.cruiseState.available) or hold_lat)
-                                     and in_drive)
-    # Pacifica under 39: always-on steers in Drive even if no speed is set.
-    # The white panda lies about speed so the EPS accepts the torque.
-    pacifica_always = (
-      self._aolc_enabled
-      and self.CP.carFingerprint in _PACIFICA_ALWAYS
-      and in_drive
-      and CS.vEgo < _PACIFICA_LIE_SPEED
-      and not standstill
-    )
+    acc_on = self._aolc_enabled and bool(CS.cruiseState.available) and in_drive
     # Only a permanent fault stops steering. Temporary ones fire during init,
     # slow turns, and reverses; the car-side bit ramp already guards those.
     steer_blocked = CS.steerFaultPermanent
@@ -142,7 +119,7 @@ class Controls:
       except Exception:
         self._lkas_disabled = False
         self._aolc_enabled = True
-    CC.latActive = (self.sm['selfdriveState'].active or acc_on or pacifica_always) and not steer_blocked and \
+    CC.latActive = (self.sm['selfdriveState'].active or acc_on) and not steer_blocked and \
                    not self._lkas_disabled and \
                    (not standstill or self.CP.steerAtStandstill)
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and self.CP.openpilotLongitudinalControl

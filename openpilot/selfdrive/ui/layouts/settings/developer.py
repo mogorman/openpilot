@@ -179,7 +179,7 @@ class DeveloperLayout(Widget):
     )
     self._aolc_toggle = toggle_item(
       lambda: tr("Always-on steering"),
-      description=lambda: tr("When ACC is ready, jvePilot steers even if no speed is set. Off requires an engaged ACC to steer."),
+      description=lambda: tr("Steers while ACC is switched on, even with no speed set. Turns off when ACC is off. Off steers only while ACC is engaged."),
       initial_state=self._params.get_bool("AolcEnabled"),
       callback=self._on_aolc,
     )

@@ -192,7 +192,9 @@ class CarController(CarControllerBase):
 
   def _under_39(self, CS):
     """Pacifica only. Under 39 the white panda must see the active bit
-    or the EPS rejects torque. The Jeep faults if we force it the same way."""
+    or the EPS rejects torque. Force it while ACC is on without a set speed."""
+    if not CS.out.cruiseState.available:
+      return False
     if self.CP.carFingerprint not in _PACIFICA:
       return False
     if CS.out.vEgo >= self.CP.minSteerSpeed:

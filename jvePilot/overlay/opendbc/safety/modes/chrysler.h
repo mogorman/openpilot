@@ -105,11 +105,9 @@ static void chrysler_rx_hook(const CANPacket_t *msg) {
     const bool long_enabled = (safety_setup.alternative_experience & 32U) != 0U;
     const bool force_long = long_enabled && (!safety.vehicle_moving || !cruise_available);
     // jvePilot: LKAS on whenever ACC is on, without pressing Set.
-    // Brake often knocks ACC active off. Keep the torque frame anyway until the pedal is up.
-    // Pacifica under 39: always-on steers in Drive even if no speed is set.
-    // The white panda lies about speed so the EPS accepts the torque.
-    const bool pacifica_always = (safety_setup.chrysler_platform == CHRYSLER_PACIFICA) && safety.vehicle_moving;
-    if (cruise_engaged || cruise_available || jve_brake_latched || pacifica_always || force_long) {
+    // Always-on steering only applies while ACC is on, not from motion or the brake alone.
+    // Long mode keeps controls when ACC is off or stopped.
+    if (cruise_engaged || cruise_available || force_long) {
       enter_controls();
       safety.cruise_engaged_prev = true;
     } else {
