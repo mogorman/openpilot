@@ -40,6 +40,8 @@ class CarState(CarStateBase):
     self.acc_decelerating = False
     self.cruise_active_actual = False
     self.forward_gear = False
+    self.acc_on_button_prev = False
+    self.acc_on_latched = False
     self._brake_hold_on = False
     self._bh_params = None
     self._bh_frame = 0
@@ -98,8 +100,17 @@ class CarState(CarStateBase):
     # cruise state
     cp_cruise = cp_cam if self.CP.carFingerprint in RAM_CARS else cp
 
-    ret.cruiseState.available = cp_cruise.vl["DAS_3"]["ACC_AVAILABLE"] == 1
     ret.cruiseState.enabled = cp_cruise.vl["DAS_3"]["ACC_ACTIVE"] == 1
+    try:
+      acc_on_pressed = cp.vl["CRUISE_BUTTONS"]["ACC_OnOff"] == 1
+    except Exception:
+      acc_on_pressed = False
+    if acc_on_pressed and not self.acc_on_button_prev:
+      self.acc_on_latched = not self.acc_on_latched
+    self.acc_on_button_prev = acc_on_pressed
+    if ret.cruiseState.enabled:
+      self.acc_on_latched = True
+    ret.cruiseState.available = cp_cruise.vl["DAS_3"]["ACC_AVAILABLE"] == 1 or self.acc_on_latched
     ret.cruiseState.speed = cp_cruise.vl["DAS_4"]["ACC_SET_SPEED_KPH"] * CV.KPH_TO_MS
     ret.cruiseState.nonAdaptive = cp_cruise.vl["DAS_4"]["ACC_STATE"] in (1, 2)  # 1 NormalCCOn and 2 NormalCCSet
     ret.cruiseState.standstill = cp_cruise.vl["DAS_3"]["ACC_STANDSTILL"] == 1

@@ -4,7 +4,7 @@ This is a fork of [jvePilot](https://github.com/j-vanetten/openpilot) by j-vanet
 
 Basically it's jvePilot moved up to openpilot 1.0 with a bunch of extra stuff thrown in.
 
-It works on a **comma 3X** and a **comma 4**. Got an original comma 3? This won't run on it, so grab [jvePilot-beta](https://github.com/Miniz199922/openpilot-jve/tree/jvePilot-beta) instead.
+It works on a **comma 3**, **comma 3X**, and **comma 4**.
 
 [How to install](APPLY.md)
 

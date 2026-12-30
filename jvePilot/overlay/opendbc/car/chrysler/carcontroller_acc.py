@@ -74,6 +74,20 @@ JVE_MAX_FUTURE_DECEL = 6 * CV.MPH_TO_MS
 JVE_BUTTON_LONG_PRESS_FRAMES = 50
 # Minimum frames between two auto-follow gap presses.
 JVE_AF_PRESS_GAP_FRAMES = 50
+# Keyless hub fob frames, byte for byte as captured from the real fob.
+# The door and gate pulses carry no open-vs-close direction: the same
+# payload goes out either way, so one entry per physical button.
+JVE_LOCK_BYTES = {
+  "lock": b"\x21\x00\x00\x88\x00\x00",
+  "unlock": b"\x23\x00\x00\x88\x00\x00",
+  "rear_gate": b"\x25\x00\x00\x88\x00\x00",
+  "driver_door": b"\x26\x00\x00\x88\x00\x00",
+  "passenger_door": b"\x27\x00\x00\x88\x00\x00",
+  "remote_start": b"\x69\x00\x00\x80\x00\x00",
+  "remote_stop": b"\x6a\x00\x00\x80\x00\x00",
+}
+JVE_LOCK_BURST = 8
+JVE_LOCK_MAX_SPEED = 0.5   # m/s, doors only move near standstill
 
 
 class CarController(CarControllerBase):
@@ -137,6 +151,10 @@ class CarController(CarControllerBase):
     self._lkas_button_prev = False
     self._acc_on_until = JVE_ACC_ON_FRAMES
     self._older_eps = not (CP.flags & ChryslerFlags.HIGHER_MIN_STEERING_SPEED)
+    self._lock_cmd = ""
+    self._lock_frames = 0
+    self._hvac_level = 0
+    self._hvac_frames = 0
 
   def _calibration_done(self):
     """LKAS stays off only while 1.0 reports the camera is not calibrated."""
@@ -160,7 +178,9 @@ class CarController(CarControllerBase):
 
   def _pacifica_under_39(self, CS):
     """Pacifica only. Under 39 the white panda must see the active bit
-    or the EPS rejects torque. Force it even when ACC is not set."""
+    or the EPS rejects torque. Force it while ACC is on without a set speed."""
+    if not CS.out.cruiseState.available:
+      return False
     if self.CP.carFingerprint not in _PACIFICA:
       return False
     if CS.out.vEgo >= self.CP.minSteerSpeed:
@@ -211,6 +231,17 @@ class CarController(CarControllerBase):
       self._af_speeds = [int(p.get("AutoFollowSpeed12", return_default=True) or 15) * CV.MPH_TO_MS,
                          int(p.get("AutoFollowSpeed23", return_default=True) or 30) * CV.MPH_TO_MS,
                          int(p.get("AutoFollowSpeed34", return_default=True) or 65) * CV.MPH_TO_MS]
+      # Lock commands are polled here but only acted on near standstill, in update().
+      cmd = (p.get("JveLockCommand", return_default=True) or "").strip().lower()
+      if cmd in JVE_LOCK_BYTES:
+        p.remove("JveLockCommand")
+        self._lock_cmd = cmd
+        self._lock_frames = JVE_LOCK_BURST
+      elif cmd.startswith("fan") and cmd[3:].isdigit() and int(cmd[3:]) < 6:
+        # Experimental blower probe: 0x3CE is the captured HVAC level frame.
+        p.remove("JveLockCommand")
+        self._hvac_level = int(cmd[3:])
+        self._hvac_frames = JVE_LOCK_BURST
     except Exception:
       pass
 
@@ -317,6 +348,18 @@ class CarController(CarControllerBase):
     self.read_target_params()
     self._track_set_buttons(CS)
     self._steer_switch(CS)
+
+    # Pending lock command. Waits for a stop rather than firing mid-drive;
+    # a new command simply replaces the old one.
+    if self._lock_frames > 0 and (CS.out.standstill or CS.out.vEgo < JVE_LOCK_MAX_SPEED):
+      self._lock_frames -= 1
+      can_sends.append((0x1C0, JVE_LOCK_BYTES[self._lock_cmd], 0))
+
+    # Experimental blower probe, same standstill gate. Byte 0 is the level;
+    # the tail matches the captured idle frame.
+    if self._hvac_frames > 0 and (CS.out.standstill or CS.out.vEgo < JVE_LOCK_MAX_SPEED):
+      self._hvac_frames -= 1
+      can_sends.append((0x3CE, bytes([self._hvac_level, 0x0F, 0x64, 0x64, 0x7F]), 0))
 
     relax = self._relax_wheel(CS)
     # latActive is what actually carries the path torque. The control bit alone
