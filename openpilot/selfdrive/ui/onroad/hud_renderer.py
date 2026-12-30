@@ -141,19 +141,21 @@ class HudRenderer(Widget):
     super()._process_mouse_events()
 
   def _draw_status_icons(self, rect: rl.Rectangle):
-    """Eco leaves and radar badge, stacked in the bottom-right corner."""
+    """Eco leaves and radar badge, side by side in the bottom-right corner."""
     self._refresh_status_pills()
     self._pill_rects = []
     icons = self._icons()
     eco_img = icons["eco"][min(2, max(0, self._eco_level))]
     follow_img = icons["follow_on"] if self._auto_follow else icons["follow_off"]
     s = STATUS_ICON_SIZE
-    x = rect.x + rect.width - 30 - s
-    y = rect.y + rect.height - 30 - s * 2 - 16
-    for img, kind in ((eco_img, "eco"), (follow_img, "follow")):
+    # Same distance from the screen edge as the driver-monitoring icon art.
+    m = 54
+    right = rect.x + rect.width - m - s
+    left = right - s - 16
+    y = rect.y + rect.height - m - s
+    for img, kind, x in ((eco_img, "eco", left), (follow_img, "follow", right)):
       self._pill_rects.append((rl.Rectangle(x, y, s, s), kind))
       rl.draw_texture_v(img, rl.Vector2(x, y), rl.WHITE)
-      y += s + 16
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
