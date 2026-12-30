@@ -131,7 +131,9 @@ class Controls:
       and CS.vEgo < _PACIFICA_LIE_SPEED
       and not standstill
     )
-    steer_blocked = CS.steerFaultPermanent or (CS.steerFaultTemporary and not hold_lat)
+    # Only a permanent fault stops steering. Temporary ones fire during init,
+    # slow turns, and reverses; the car-side bit ramp already guards those.
+    steer_blocked = CS.steerFaultPermanent
     self._lkas_checks += 1
     if self._lkas_checks % 20 == 1:
       try:

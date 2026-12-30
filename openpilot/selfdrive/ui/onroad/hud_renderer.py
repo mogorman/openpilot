@@ -64,6 +64,39 @@ class HudRenderer(Widget):
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
     self._font_medium: rl.Font = gui_app.font(FontWeight.MEDIUM)
     start_road_names()
+    self._pill_params = None
+    self._pill_checks = 0
+    self._eco_level = 0
+    self._auto_follow = False
+
+  def _refresh_status_pills(self):
+    self._pill_checks += 1
+    if self._pill_params is None or self._pill_checks % 10 == 1:
+      from openpilot.common.params import Params
+      if self._pill_params is None:
+        self._pill_params = Params()
+      try:
+        self._eco_level = int(self._pill_params.get("AccEcoLevel", return_default=True) or 0)
+        self._auto_follow = bool(self._pill_params.get_bool("AutoFollow"))
+      except Exception:
+        pass
+
+  def _draw_status_pills(self, rect: rl.Rectangle):
+    """Eco level and auto-follow status, stacked under the speed limit sign."""
+    self._refresh_status_pills()
+    eco_text = f"ECO {self._eco_level}" if self._eco_level else "ECO"
+    for index, (text, active) in enumerate(((eco_text, self._eco_level > 0), ("FOLLOW", self._auto_follow))):
+      size = 28
+      pad = 24
+      width = measure_text_cached(self._font_bold, text, size).x + pad * 2
+      height = 50
+      x = rect.x + rect.width - 60 - width
+      y = rect.y + 45 + UI_CONFIG.set_speed_height + 14 + index * (height + 10)
+      pill = rl.Rectangle(x, y, width, height)
+      rl.draw_rectangle_rounded(pill, 0.5, 8, COLORS.BLACK_TRANSLUCENT)
+      rl.draw_rectangle_rounded_lines_ex(pill, 0.5, 8, 4, COLORS.BORDER_TRANSLUCENT if active else rl.Color(255, 255, 255, 30))
+      color = COLORS.ENGAGED if active else COLORS.DARK_GREY
+      rl.draw_text_ex(self._font_bold, text, rl.Vector2(x + pad, y + 9), size, 0, color)
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
@@ -107,6 +140,7 @@ class HudRenderer(Widget):
     self._draw_speed_limit(rect)
     self._draw_current_speed(rect)
     self._draw_road_name(rect)
+    self._draw_status_pills(rect)
 
   def _draw_road_name(self, rect: rl.Rectangle) -> None:
     name = road_name()
