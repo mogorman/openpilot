@@ -12,6 +12,16 @@ from openpilot.common.hardware.hw import Paths
 MAX_DISTANCE_M = 20.0
 MAX_PIECES = 1500000
 SAVE_EVERY = 5
+# Road class rank, used to prefer the mainline over a link or ramp that is nearer.
+CLASSES = {
+  "motorway": 4,
+  "motorway_link": 3,
+  "trunk": 3,
+  "trunk_link": 2,
+  "primary": 2,
+  "primary_link": 1,
+  "secondary": 1,
+}
 _cache = None
 _mtime = None
 
@@ -34,7 +44,7 @@ def nearest_name(longitude: float, latitude: float) -> str:
   data = _load()
   if data is None:
     return ""
-  starts, ends, names, _speeds, grid = data
+  starts, ends, names, _speeds, _ranks, grid = data
   cell = (int(latitude * 100), int(longitude * 100))
   best_distance = MAX_DISTANCE_M + 1.0
   best = ""
@@ -61,12 +71,15 @@ def nearest_limit(longitude: float, latitude: float) -> int:
   data = _load()
   if data is None:
     return 0
-  starts, ends, _names, speeds, grid = data
+  starts, ends, _names, speeds, ranks, grid = data
   cell = (int(latitude * 100), int(longitude * 100))
   best_distance = MAX_DISTANCE_M + 1.0
   best_speed = 0
+  # Nearest speed>0 segment, highest road class first. The closest segment can
+  # be a speed-0 ramp or frontage piece while the mainline sits nearby.
   near_distance = MAX_DISTANCE_M + 1.0
   near_speed = 0
+  near_rank = -1
   point = np.array([latitude, longitude])
   scale = np.array([111320.0, 111320.0 * math.cos(math.radians(latitude))])
   for dy in (-1, 0, 1):
@@ -80,19 +93,21 @@ def nearest_limit(longitude: float, latitude: float) -> int:
         nearest = start + along * span
         distance = float(np.linalg.norm((point - nearest) * scale))
         speed = int(speeds[index])
+        rank = int(ranks[index])
         if distance < best_distance:
           best_distance = distance
           best_speed = speed
-        if speed > 0 and distance < near_distance:
+        if speed > 0 and distance <= MAX_DISTANCE_M and (
+          rank > near_rank or (rank == near_rank and distance < near_distance)
+        ):
           near_distance = distance
           near_speed = speed
+          near_rank = rank
   if best_distance > MAX_DISTANCE_M:
     return 0
   if best_speed > 0:
     return best_speed
-  if near_distance <= best_distance + 8.0:
-    return near_speed
-  return 0
+  return near_speed
 
 
 def next_name(longitude: float, latitude: float, bearing_deg: float, current: str, speed_mps: float) -> str:
@@ -102,7 +117,7 @@ def next_name(longitude: float, latitude: float, bearing_deg: float, current: st
   data = _load()
   if data is None:
     return ""
-  starts, ends, names, _speeds, grid = data
+  starts, ends, names, _speeds, _ranks, grid = data
   reach = min(500.0, max(180.0, speed_mps * 15.0))
   bearing = math.radians(bearing_deg)
   forward_east, forward_north = math.sin(bearing), math.cos(bearing)
@@ -177,6 +192,7 @@ def _load():
   ends = saved["ends"]
   names = saved["names"]
   speeds = saved["speeds"] if "speeds" in saved.files else np.zeros(len(names), np.int16)
+  ranks = saved["ranks"] if "ranks" in saved.files else np.zeros(len(names), np.int16)
   grid: dict[tuple[int, int], list[int]] = {}
   # Yield while the big file is opened so the camera can keep drawing.
   # Index every cell the piece crosses. A long road was missed when only its start was indexed.
@@ -195,7 +211,7 @@ def _load():
         bucket.append(index)
     if index and index % 20000 == 0:
       time.sleep(0.01)
-  _cache = (starts, ends, names, speeds, grid)
+  _cache = (starts, ends, names, speeds, ranks, grid)
   _mtime = mtime
   return _cache
 
@@ -217,21 +233,23 @@ def _load_progress(south: float, north: float, west: float, east: float):
     saved = np.load(path, allow_pickle=True)
     if not _same_area(saved, south, north, west, east):
       return None
-    if int(saved["order"]) != 4:
+    if int(saved["order"]) != 5:
       return None
     speeds = saved["speeds"].tolist() if "speeds" in saved.files else [0] * len(saved["names"])
+    ranks = saved["ranks"].tolist() if "ranks" in saved.files else [0] * len(saved["names"])
     return (
       saved["starts"].tolist(),
       saved["ends"].tolist(),
       [str(name) for name in saved["names"]],
       [int(speed) for speed in speeds],
+      [int(rank) for rank in ranks],
       int(saved["done"]),
     )
   except Exception:
     return None
 
 
-def _save_progress(starts, ends, names, speeds, done: int, south: float, north: float, west: float, east: float) -> None:
+def _save_progress(starts, ends, names, speeds, ranks, done: int, south: float, north: float, west: float, east: float) -> None:
   if not names:
     return
   np.savez_compressed(
@@ -240,12 +258,13 @@ def _save_progress(starts, ends, names, speeds, done: int, south: float, north: 
     ends=np.asarray(ends, np.float64),
     names=np.asarray(names),
     speeds=np.asarray(speeds, np.int16),
+    ranks=np.asarray(ranks, np.int16),
     done=np.int32(done),
     south=np.float64(south),
     north=np.float64(north),
     west=np.float64(west),
     east=np.float64(east),
-    order=np.int32(4),
+    order=np.int32(5),
   )
   np.savez_compressed(
     cache_path(),
@@ -253,21 +272,23 @@ def _save_progress(starts, ends, names, speeds, done: int, south: float, north: 
     ends=np.asarray(ends, np.float64),
     names=np.asarray(names),
     speeds=np.asarray(speeds, np.int16),
+    ranks=np.asarray(ranks, np.int16),
   )
 
 
 def download_area(south: float, north: float, west: float, east: float, on_progress) -> int:
-  """Save named streets in the box. Returns how many street pieces were saved."""
+  """Save streets in the box, including unnamed speed-tagged and mainline roads. Returns how many street pieces were saved."""
   starts: list[tuple[float, float]] = []
   ends: list[tuple[float, float]] = []
   names: list[str] = []
   speeds: list[int] = []
+  ranks: list[int] = []
   seen: set[tuple] = set()
   boxes = list(_boxes(south, north, west, east))
   done = 0
   loaded = _load_progress(south, north, west, east)
   if loaded is not None:
-    starts, ends, names, speeds, done = loaded
+    starts, ends, names, speeds, ranks, done = loaded
   for index, box in enumerate(boxes, start=1):
     on_progress(index, len(boxes))
     if index <= done:
@@ -279,7 +300,7 @@ def download_area(south: float, north: float, west: float, east: float, on_progr
       ways.extend(_ways(*box))
     except Exception:
       pass
-    for name, points, limit in ways:
+    for name, points, limit, rank in ways:
       name = _short_name(name)
       key = _way_key(name, points)
       if key in seen:
@@ -290,13 +311,14 @@ def download_area(south: float, north: float, west: float, east: float, on_progr
         ends.append(second)
         names.append(name)
         speeds.append(limit)
+        ranks.append(rank)
         if len(names) >= MAX_PIECES:
           break
     if len(names) >= MAX_PIECES:
-      _save_progress(starts, ends, names, speeds, index, south, north, west, east)
+      _save_progress(starts, ends, names, speeds, ranks, index, south, north, west, east)
       break
     if index % SAVE_EVERY == 0 or index == len(boxes):
-      _save_progress(starts, ends, names, speeds, index, south, north, west, east)
+      _save_progress(starts, ends, names, speeds, ranks, index, south, north, west, east)
     time.sleep(0.2)
   if not names:
     return 0
@@ -306,6 +328,7 @@ def download_area(south: float, north: float, west: float, east: float, on_progr
     ends=np.asarray(ends, np.float64),
     names=np.asarray(names),
     speeds=np.asarray(speeds, np.int16),
+    ranks=np.asarray(ranks, np.int16),
   )
   progress_path().unlink(missing_ok=True)
   return len(names)
@@ -413,19 +436,26 @@ def _boxes(south: float, north: float, west: float, east: float, step: float = 0
 
 
 def _ways(south: float, north: float, west: float, east: float):
-  """OpenStreetMap named roads. Free public Overpass, no account."""
-  # Named local streets plus larger roads.
+  """OpenStreetMap roads. Free public Overpass, no account."""
+  # Named local streets plus larger roads, maxspeed-tagged ways even when
+  # unnamed, and highway mainlines which often carry only a ref (I 95).
+  classes = (
+    "residential|tertiary|tertiary_link|unclassified|living_street|service|"
+    + "secondary|secondary_link|primary|primary_link|trunk|trunk_link|motorway|motorway_link"
+  )
+  box = f"({south},{west},{north},{east})"
   query = (
-    f'[out:json][timeout:40];'
-    f'way["highway"]["name"]'
-    f'["highway"~"^(residential|tertiary|tertiary_link|unclassified|living_street|service|secondary|secondary_link|primary|primary_link|trunk|trunk_link|motorway|motorway_link)$"]'
-    f'({south},{west},{north},{east});out geom;'
+    '[out:json][timeout:60];('
+    + f'way["highway"]["name"]["highway"~"^{classes}$"]{box};'
+    + f'way["highway"]["maxspeed"]["highway"~"^{classes}$"]{box};'
+    + f'way["highway"]["highway"~"^(motorway|motorway_link|trunk|trunk_link)$"]{box};'
+    + ');out geom;'
   )
   last_error = None
   for url in ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.openstreetmap.ru/api/interpreter"):
     for _ in range(2):
       try:
-        reply = requests.post(url, data={"data": query}, headers={"User-Agent": "jvePilot/1.0"}, timeout=50)
+        reply = requests.post(url, data={"data": query}, headers={"User-Agent": "jvePilot/1.0"}, timeout=60)
         reply.raise_for_status()
         elements = reply.json().get("elements") or []
         break
@@ -437,15 +467,26 @@ def _ways(south: float, north: float, west: float, east: float):
       break
   if elements is None:
     raise last_error or OSError("street download failed")
+  return _parse_ways(elements)
+
+
+def _parse_ways(elements):
+  """Turn Overpass elements into (name, points, speed_mph, class_rank)."""
   ways = []
   for element in elements:
     tags = element.get("tags") or {}
-    name = tags.get("name")
+    # Unnamed mainlines usually still carry a ref; show it, match on it.
+    name = tags.get("name") or tags.get("ref") or ""
     geometry = element.get("geometry") or []
-    if not name or len(geometry) < 2:
+    if len(geometry) < 2:
       continue
     points = [(float(point["lat"]), float(point["lon"])) for point in geometry]
-    ways.append((str(name), points, _speed_mph(tags.get("maxspeed"))))
+    ways.append((
+      str(name),
+      points,
+      _speed_mph(tags.get("maxspeed")),
+      CLASSES.get(tags.get("highway"), 0),
+    ))
   return ways
 
 

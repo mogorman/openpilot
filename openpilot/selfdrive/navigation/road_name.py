@@ -3,6 +3,7 @@ import threading
 import time
 
 ZOOM = 15
+LIMIT_HOLD_S = 15.0
 _name = ""
 _next = ""
 _size = 42
@@ -46,6 +47,7 @@ def _loop() -> None:
   from openpilot.selfdrive.ui.ui_state import ui_state
 
   params = None
+  limit_at = 0.0
   while True:
     try:
       if params is None:
@@ -85,7 +87,15 @@ def _loop() -> None:
         looked = next_name(float(gps.longitude), float(gps.latitude), float(gps.bearingDeg), found, speed)
       with _lock:
         _size = _read_size(params)
-        _limit = limit if limit_on else 0
+        if not limit_on:
+          _limit = 0
+        elif limit > 0:
+          _limit = limit
+          limit_at = time.monotonic()
+        elif _limit and time.monotonic() - limit_at < LIMIT_HOLD_S:
+          pass  # Hold the last limit through short gaps, like merging onto a highway.
+        else:
+          _limit = 0
         if not names_on:
           _name = ""
           _next = ""
