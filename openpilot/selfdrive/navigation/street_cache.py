@@ -319,7 +319,7 @@ def download_area(south: float, north: float, west: float, east: float, on_progr
       break
     if index % SAVE_EVERY == 0 or index == len(boxes):
       _save_progress(starts, ends, names, speeds, ranks, index, south, north, west, east)
-    time.sleep(0.2)
+    time.sleep(1.5)
   if not names:
     return 0
   np.savez_compressed(
@@ -453,12 +453,17 @@ def _ways(south: float, north: float, west: float, east: float):
   )
   last_error = None
   elements = None
-  # Overpass instances answer with transient 504s under load; retry until a
-  # mirror succeeds so no box is skipped.
-  for _ in range(16):
+  # Overpass instances answer with transient 504s and 429s under load; honor
+  # Retry-After and keep retrying until a mirror succeeds so no box is skipped.
+  for _ in range(24):
     for url in ("https://overpass.kumi.systems/api/interpreter", "https://overpass-api.de/api/interpreter"):
       try:
         reply = requests.post(url, data={"data": query}, headers={"User-Agent": "jvePilot/1.0"}, timeout=20)
+        if reply.status_code == 429:
+          wait = reply.headers.get("retry-after") or "60"
+          last_error = OSError(f"{url.split('/')[2]} rate limited")
+          time.sleep(min(300, max(5, int(wait) if wait.isdigit() else 60)))
+          continue
         reply.raise_for_status()
         elements = reply.json().get("elements") or []
         break
