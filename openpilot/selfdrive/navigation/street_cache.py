@@ -452,17 +452,20 @@ def _ways(south: float, north: float, west: float, east: float):
     + ');out geom;'
   )
   last_error = None
-  for url in ("https://overpass.kumi.systems/api/interpreter", "https://overpass-api.de/api/interpreter", "https://overpass.openstreetmap.ru/api/interpreter"):
-    for _ in range(2):
+  elements = None
+  # Overpass instances answer with transient 504s under load; retry until a
+  # mirror succeeds so no box is skipped.
+  for _ in range(16):
+    for url in ("https://overpass.kumi.systems/api/interpreter", "https://overpass-api.de/api/interpreter"):
       try:
-        reply = requests.post(url, data={"data": query}, headers={"User-Agent": "jvePilot/1.0"}, timeout=60)
+        reply = requests.post(url, data={"data": query}, headers={"User-Agent": "jvePilot/1.0"}, timeout=20)
         reply.raise_for_status()
         elements = reply.json().get("elements") or []
         break
       except Exception as error:
         last_error = error
         elements = None
-        time.sleep(1)
+        time.sleep(1.5)
     if elements is not None:
       break
   if elements is None:
