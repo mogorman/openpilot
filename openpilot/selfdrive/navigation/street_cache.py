@@ -452,7 +452,7 @@ def _ways(south: float, north: float, west: float, east: float):
     + ');out geom;'
   )
   last_error = None
-  for url in ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.openstreetmap.ru/api/interpreter"):
+  for url in ("https://overpass.kumi.systems/api/interpreter", "https://overpass-api.de/api/interpreter", "https://overpass.openstreetmap.ru/api/interpreter"):
     for _ in range(2):
       try:
         reply = requests.post(url, data={"data": query}, headers={"User-Agent": "jvePilot/1.0"}, timeout=60)
