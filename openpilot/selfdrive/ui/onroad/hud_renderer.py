@@ -69,7 +69,8 @@ class HudRenderer(Widget):
     self._pill_params = None
     self._pill_checks = 0
     self._eco_level = 0
-    self._auto_follow = False
+    self._tethering = False
+    self._wifi_manager = None
     self._pill_rects: list[tuple[rl.Rectangle, str]] = []
     self._owning_pill: str | None = None
     self._icon_tex = None
@@ -79,8 +80,7 @@ class HudRenderer(Widget):
       s = STATUS_ICON_SIZE
       self._icon_tex = {
         "eco": [gui_app.texture(f"jvepilot/img_acc_eco_{n}.png", s, s) for n in ("off", "1", "2")],
-        "follow_off": gui_app.texture("jvepilot/auto_follow_off.png", s, s),
-        "follow_on": gui_app.texture("jvepilot/auto_follow_on.png", s, s),
+        "tether": gui_app.texture("icons/wifi_strength_full.png", s, s),
       }
     return self._icon_tex
 
@@ -92,7 +92,16 @@ class HudRenderer(Widget):
         self._pill_params = Params()
       try:
         self._eco_level = int(self._pill_params.get("AccEcoLevel", return_default=True) or 0)
-        self._auto_follow = bool(self._pill_params.get_bool("AutoFollow"))
+        if self._wifi_manager is None:
+          from openpilot.system.ui.lib.wifi_manager import WifiManager
+          try:
+            # No network scanning while driving; state changes still tracked.
+            self._wifi_manager = WifiManager()
+            self._wifi_manager.set_active(False)
+          except Exception:
+            self._wifi_manager = None
+        if self._wifi_manager is not None:
+          self._tethering = self._wifi_manager.is_tethering_active()
       except Exception:
         pass
 
@@ -101,8 +110,8 @@ class HudRenderer(Widget):
       if kind == "eco":
         level = int(self._pill_params.get("AccEcoLevel", return_default=True) or 0)
         self._pill_params.put("AccEcoLevel", (level + 1) % 3, block=True)
-      else:
-        self._pill_params.put_bool("AutoFollow", not self._pill_params.get_bool("AutoFollow"), block=True)
+      elif kind == "tether" and self._wifi_manager is not None:
+        self._wifi_manager.set_tethering_active(not self._wifi_manager.is_tethering_active())
       self._pill_checks = 0  # re-read params on the next tick
     except Exception:
       pass
@@ -114,7 +123,7 @@ class HudRenderer(Widget):
     return None
 
   def _process_mouse_events(self):
-    # Tap a pill to cycle eco / toggle auto follow, like the old button row.
+    # Tap a pill to cycle eco / toggle tethering, like the old button row.
     # Swallow the gesture's press and release flags while owned so the
     # whole-screen "tap opens the sidebar" handler above never sees it.
     events = gui_app.mouse_events
@@ -141,21 +150,28 @@ class HudRenderer(Widget):
     super()._process_mouse_events()
 
   def _draw_status_icons(self, rect: rl.Rectangle):
-    """Eco leaves and radar badge, side by side in the bottom-right corner."""
+    """Eco leaves and tethering badge, side by side in the bottom-right corner."""
     self._refresh_status_pills()
     self._pill_rects = []
     icons = self._icons()
     eco_img = icons["eco"][min(2, max(0, self._eco_level))]
-    follow_img = icons["follow_on"] if self._auto_follow else icons["follow_off"]
     s = STATUS_ICON_SIZE
     # Same distance from the screen edge as the driver-monitoring icon art.
     m = 54
     right = rect.x + rect.width - m - s
     left = right - s - 16
     y = rect.y + rect.height - m - s
-    for img, kind, x in ((eco_img, "eco", left), (follow_img, "follow", right)):
+    tether_tint = COLORS.ENGAGED if self._tethering else COLORS.DISENGAGED
+    for img, kind, x, tint in ((eco_img, "eco", left, rl.WHITE), (icons["tether"], "tether", right, tether_tint)):
       self._pill_rects.append((rl.Rectangle(x, y, s, s), kind))
-      rl.draw_texture_v(img, rl.Vector2(x, y), rl.WHITE)
+      rl.draw_texture_v(img, rl.Vector2(x, y), tint)
+      if kind == "tether" and not self._tethering:
+        # Strike through the wifi fan while the hotspot is off.
+        rl.draw_line_ex(
+          rl.Vector2(x + s * 0.25, y + s * 0.75),
+          rl.Vector2(x + s * 0.75, y + s * 0.25),
+          9, rl.Color(240, 240, 240, 255),
+        )
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
