@@ -16,6 +16,7 @@ _lock = threading.Lock()
 _button = "Download"
 _detail = "Saves the street names for the county you are in, including local streets. Needs internet and GPS. A very large county is skipped."
 _running = False
+_thread = None
 _watch_started = False
 
 
@@ -37,9 +38,9 @@ def county_detail() -> str:
 
 
 def start_county_download() -> None:
-  global _running, _button, _detail
+  global _running, _button, _detail, _thread
   with _lock:
-    if _running:
+    if _thread is not None and _thread.is_alive():
       return
     _running = True
     _button = "Working"
@@ -49,7 +50,8 @@ def start_county_download() -> None:
     Params().put_bool("NeedMapGps", True)
   except Exception:
     pass
-  threading.Thread(target=_run, name="county_download", daemon=True).start()
+  _thread = threading.Thread(target=_run, name="county_download", daemon=True)
+  _thread.start()
 
 
 def resume_if_partial() -> None:
@@ -84,7 +86,7 @@ def _watch_network() -> None:
     time.sleep(30)
     try:
       from openpilot.selfdrive.navigation.street_cache import has_progress
-      if not has_progress() or _running or not _online():
+      if not has_progress() or (_thread is not None and _thread.is_alive()) or not _online():
         continue
       _set("Resume", "Internet is back. Continuing the street download.")
       start_county_download()
