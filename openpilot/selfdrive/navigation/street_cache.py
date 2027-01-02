@@ -217,12 +217,12 @@ def _load():
 
 
 def _same_area(saved, south: float, north: float, west: float, east: float) -> bool:
-  return (
-    abs(float(saved["south"]) - south) < 0.02
-    and abs(float(saved["north"]) - north) < 0.02
-    and abs(float(saved["west"]) - west) < 0.02
-    and abs(float(saved["east"]) - east) < 0.02
+  """Mostly overlapping boxes. A shifted GPS fix or county lookup must not reset a download."""
+  overlap = (
+    max(0.0, min(north, float(saved["north"])) - max(south, float(saved["south"])))
+    * max(0.0, min(east, float(saved["east"])) - max(west, float(saved["west"])))
   )
+  return overlap > 0.5 * (north - south) * (east - west)
 
 
 def _load_progress(south: float, north: float, west: float, east: float):
@@ -244,6 +244,10 @@ def _load_progress(south: float, north: float, west: float, east: float):
       [int(speed) for speed in speeds],
       [int(rank) for rank in ranks],
       int(saved["done"]),
+      float(saved["south"]),
+      float(saved["north"]),
+      float(saved["west"]),
+      float(saved["east"]),
     )
   except Exception:
     return None
@@ -284,11 +288,12 @@ def download_area(south: float, north: float, west: float, east: float, on_progr
   speeds: list[int] = []
   ranks: list[int] = []
   seen: set[tuple] = set()
-  boxes = list(_boxes(south, north, west, east))
   done = 0
   loaded = _load_progress(south, north, west, east)
   if loaded is not None:
-    starts, ends, names, speeds, ranks, done = loaded
+    # Keep the saved box so the resumed box index lines up with what was done.
+    starts, ends, names, speeds, ranks, done, south, north, west, east = loaded
+  boxes = list(_boxes(south, north, west, east))
   for index, box in enumerate(boxes, start=1):
     on_progress(index, len(boxes))
     if index <= done:
